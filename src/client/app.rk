@@ -437,6 +437,14 @@ async func run(task func() Promise<void>) {
 }
 
 document.addEventListener('click', event => {
+  if role == 'tv' {
+    if document.fullscreenEnabled && document.fullscreenElement == null {
+      document.documentElement.requestFullscreen().catch(() => {
+        message('Не удалось открыть полноэкранный режим.', 5000)
+      })
+    }
+    return
+  }
   if role == 'host' { audio.wake() }
   const target = event.target as Element
   const button = target.closest<HTMLElement>('[data-click], [data-choice], [data-captain]')

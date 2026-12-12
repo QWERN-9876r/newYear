@@ -1,4 +1,4 @@
-import { copyFile, readFile, rm, writeFile } from 'node:fs/promises';
+import { copyFile, cp, readFile, rm, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { rook } from 'rooklang/bun';
 
@@ -24,8 +24,14 @@ async function buildFrontend(directory = '') {
   });
   if (!frontend.success) throw new AggregateError(frontend.logs, `Frontend build failed for /${directory}`);
   const path = `dist/${directory}index.html`;
-  const snowPath = directory ? '../snow-webgl.js' : './snow-webgl.js';
-  let content = (await readFile(path, 'utf8')).replace('</head>', `<link rel="modulepreload" href="${snowPath}"></head>`);
+  const assetBase = directory ? '../' : './';
+  const headLinks = [
+    `<link rel="icon" type="image/png" sizes="32x32" href="${assetBase}icons/favicon-32.png">`,
+    `<link rel="apple-touch-icon" sizes="180x180" href="${assetBase}icons/apple-touch-icon.png">`,
+    `<link rel="manifest" href="${assetBase}icons/manifest.webmanifest">`,
+    `<link rel="modulepreload" href="${assetBase}snow-webgl.js">`,
+  ].join('\n');
+  let content = (await readFile(path, 'utf8')).replace('</head>', `${headLinks}\n</head>`);
   if (directory) {
     const endpoint = Bun.env.PARTY_API ? new URL(Bun.env.PARTY_API).origin : '';
     const policy = `default-src 'self'; base-uri 'none'; object-src 'none'; form-action 'none'; img-src 'self' blob:; connect-src 'self' ${endpoint}`;
@@ -47,4 +53,5 @@ if (!snow.success) throw new AggregateError(snow.logs, 'WebGL build failed');
 await Promise.all([
   writeFile('dist/.nojekyll', ''),
   copyFile('src/client/assets/album.jpg', 'dist/album.jpg'),
+  cp('src/client/assets/icons', 'dist/icons', { recursive: true }),
 ]);

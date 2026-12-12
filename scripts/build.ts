@@ -9,7 +9,7 @@ async function buildFrontend(directory = '') {
     outdir: `dist/${directory}`,
     target: 'browser',
     publicPath: './',
-    external: ['./snow-webgl.js'],
+    external: ['./snow-webgl.js', '../snow-webgl.js'],
     plugins: [
       {
         name: 'rook-runtime-paths',
@@ -23,13 +23,15 @@ async function buildFrontend(directory = '') {
     define: { 'process.env.PARTY_API': JSON.stringify(Bun.env.PARTY_API ?? '') },
   });
   if (!frontend.success) throw new AggregateError(frontend.logs, `Frontend build failed for /${directory}`);
+  const path = `dist/${directory}index.html`;
+  const snowPath = directory ? '../snow-webgl.js' : './snow-webgl.js';
+  let content = (await readFile(path, 'utf8')).replace('</head>', `<link rel="modulepreload" href="${snowPath}"></head>`);
   if (directory) {
     const endpoint = Bun.env.PARTY_API ? new URL(Bun.env.PARTY_API).origin : '';
     const policy = `default-src 'self'; base-uri 'none'; object-src 'none'; form-action 'none'; img-src 'self' blob:; connect-src 'self' ${endpoint}`;
-    const path = `dist/${directory}index.html`;
-    const content = await readFile(path, 'utf8');
-    await writeFile(path, content.replace('<head>', `<head>\n<meta http-equiv="Content-Security-Policy" content="${policy}">`));
+    content = content.replace('<head>', `<head>\n<meta http-equiv="Content-Security-Policy" content="${policy}">`);
   }
+  await writeFile(path, content);
 }
 await Promise.all([buildFrontend(), buildFrontend('answers/'), buildFrontend('solutions/')]);
 
@@ -42,9 +44,7 @@ const snow = await Bun.build({
 });
 if (!snow.success) throw new AggregateError(snow.logs, 'WebGL build failed');
 
-const html = await readFile('dist/index.html', 'utf8');
 await Promise.all([
-  writeFile('dist/index.html', html.replace('</head>', '<link rel="modulepreload" href="./snow-webgl.js"></head>')),
   writeFile('dist/.nojekyll', ''),
   copyFile('src/client/assets/album.jpg', 'dist/album.jpg'),
 ]);

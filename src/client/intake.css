@@ -1,18 +1,49 @@
 :root:has(.intake-page) { background: #062d27; }
-.intake-page {
-  min-height: 100svh;
+.intake-page { min-height: 100svh; background: #062d27; }
+.intake-background {
+  position: fixed; inset: 0; overflow: hidden; pointer-events: none;
   background:
-    radial-gradient(ellipse at 18% 0, #197451ad, transparent 53%),
-    radial-gradient(ellipse at 95% 35%, #13514593, transparent 47%),
-    radial-gradient(circle at 23px 16px, #f8f2d959 0 1px, transparent 2px) 0 0 / 105px 88px,
-    radial-gradient(circle at 18px 30px, #f8f2d92e 0 1px, transparent 2px) 0 0 / 79px 66px,
-    #062d27;
+    radial-gradient(ellipse at 14% 0%, #12674fc9, transparent 60%),
+    radial-gradient(ellipse at 97% 68%, #124e50, transparent 65%);
 }
-.intake-shell { width: min(100% - 24px, 700px); margin-inline: auto; padding: 1.15rem 0 3rem; }
+.intake-background::before, .intake-background::after { content: ''; position: absolute; }
+.intake-background::before {
+  inset: -18%;
+  background:
+    radial-gradient(ellipse at 24% 31%, #3bca9270, transparent 41%),
+    radial-gradient(ellipse at 79% 23%, #edbc6e3d, transparent 31%),
+    radial-gradient(ellipse at 81% 75%, #47bcce54, transparent 39%);
+  animation: intake-glow 18s ease-in-out infinite alternate;
+}
+.intake-background::after {
+  inset: -112px 0 0 -88px;
+  background:
+    radial-gradient(circle at 17px 19px, #fffbdb81 0 1px, transparent 2px),
+    radial-gradient(circle at 68px 74px, #e1fbff66 0 1px, transparent 2px),
+    radial-gradient(circle at 32px 98px, #f0fff444 0 1px, transparent 2px);
+  background-size: 88px 112px;
+  animation: intake-flurries 16s linear infinite;
+}
+.intake-background[data-webgl-snow]::after { display: none; }
+.intake-background canvas { position: absolute; inset: 0; width: 100%; height: 100%; opacity: .8; }
+.intake-page:has(.delivery) .intake-background canvas { display: none; }
+.intake-page:has(.delivery) .intake-background::before,
+.intake-page:has(.delivery) .intake-background::after { animation-play-state: paused; }
+@keyframes intake-glow {
+  from { transform: translate(-5%, -2%); opacity: .67; }
+  to { transform: translate(6%, 4%) scale(1.12); opacity: 1; }
+}
+@keyframes intake-flurries { to { transform: translate(88px, 112px); } }
+@media (prefers-reduced-motion: reduce) {
+  .intake-background::before, .intake-background::after { animation: none; }
+  .intake-background canvas { display: none; }
+  .intake-background[data-webgl-snow]::after { display: block; }
+}
+.intake-shell { position: relative; width: min(100% - 24px, 700px); margin-inline: auto; padding: 1.15rem 0 3rem; }
 .intake-hero {
   position: relative; overflow: hidden; padding: clamp(24px, 6vw, 48px) clamp(18px, 5vw, 38px);
   border: 1px solid #d6bb79; border-radius: 20px; color: var(--cream); text-align: center;
-  background: radial-gradient(ellipse at 50% 0, #2d8d62, #084a34 65%);
+  background: radial-gradient(ellipse at 50% 0, #2c8960b3, #073e30cd 78%);
   box-shadow: 0 10px 24px #03241d66;
 }
 .intake-hero::before, .intake-card::before {

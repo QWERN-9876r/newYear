@@ -1,0 +1,32 @@
+import { intakeSnowReady } from './intake-snow-loader.js'
+
+export comp IntakeBackground() {
+  ref canvas
+
+  mount {
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)')
+    let active = true
+    let renderer any = null
+
+    async func updateSnow() {
+      if reduced.matches {
+        renderer?.stop()
+        return
+      }
+      const snow = await intakeSnowReady
+      if !active || reduced.matches || snow == null { return }
+      if renderer == null { renderer = snow.createWinterSnow(canvas, { density: .42, pixelBudget: 760000 }) }
+      renderer.start()
+    }
+
+    reduced.addEventListener('change', updateSnow)
+    defer {
+      active = false
+      reduced.removeEventListener('change', updateSnow)
+      renderer?.dispose()
+    }
+    updateSnow()
+  }
+
+  return <div class="intake-background" aria-hidden="true"><canvas ref={canvas} /></div>
+}

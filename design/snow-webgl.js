@@ -1,4 +1,4 @@
-export function createWinterSnow(canvas, { storm = false, duration = 2400 } = {}) {
+export function createWinterSnow(canvas, { storm = false, duration = 2400, density = 1, pixelBudget = 1_450_000 } = {}) {
   const layer = canvas.parentElement;
   const fallback = () => layer.removeAttribute('data-webgl-snow');
   let gl;
@@ -7,7 +7,7 @@ export function createWinterSnow(canvas, { storm = false, duration = 2400 } = {}
   } catch {
     fallback();
   }
-  if (!gl) return { start() {}, stop() {} };
+  if (!gl) return { start() {}, stop() {}, dispose() {} };
 
   const windField = `
     float hash(vec2 p) {
@@ -303,7 +303,7 @@ export function createWinterSnow(canvas, { storm = false, duration = 2400 } = {}
     const nextHeight = canvas.clientHeight;
     if (!nextWidth || !nextHeight) return false;
     const area = nextWidth * nextHeight;
-    scale = Math.min(window.devicePixelRatio || 1, 1.6, Math.sqrt(1_450_000 / area));
+    scale = Math.min(window.devicePixelRatio || 1, 1.6, Math.sqrt(pixelBudget / area));
     canvas.width = Math.max(1, Math.round(nextWidth * scale));
     canvas.height = Math.max(1, Math.round(nextHeight * scale));
     if (width && height) {
@@ -314,7 +314,8 @@ export function createWinterSnow(canvas, { storm = false, duration = 2400 } = {}
     }
     width = nextWidth;
     height = nextHeight;
-    const count = Math.min(storm ? 1460 : 680, Math.max(storm ? 130 : 90, Math.round(area / (storm ? 480 : 1270))));
+    const baseCount = Math.min(storm ? 1460 : 680, Math.max(storm ? 130 : 90, Math.round(area / (storm ? 480 : 1270))));
+    const count = Math.round(baseCount * density);
     if (particles.length > count) particles.length = count;
     while (particles.length < count) particles.push(newFlake());
     vertices = new Float32Array(count * 9);
@@ -425,27 +426,34 @@ export function createWinterSnow(canvas, { storm = false, duration = 2400 } = {}
     }
   }
 
-  new ResizeObserver(() => {
+  const resizeObserver = new ResizeObserver(() => {
     needsResize = true;
     schedule();
-  }).observe(canvas);
-  new IntersectionObserver(([entry]) => {
+  });
+  resizeObserver.observe(canvas);
+  const intersectionObserver = new IntersectionObserver(([entry]) => {
     inView = entry.isIntersecting;
     schedule();
-  }).observe(canvas);
+  });
+  intersectionObserver.observe(canvas);
   document.addEventListener('visibilitychange', schedule);
-  canvas.addEventListener('webglcontextlost', event => {
+
+  function loseContext(event) {
     event.preventDefault();
     available = false;
     pipeline = null;
     fallback();
     schedule();
-  });
-  canvas.addEventListener('webglcontextrestored', () => {
+  }
+
+  function restoreContext() {
     available = true;
     needsResize = true;
     schedule();
-  });
+  }
+
+  canvas.addEventListener('webglcontextlost', loseContext);
+  canvas.addEventListener('webglcontextrestored', restoreContext);
 
   return {
     start(startedAt = performance.now()) {
@@ -459,6 +467,25 @@ export function createWinterSnow(canvas, { storm = false, duration = 2400 } = {}
       running = false;
       schedule();
       if (storm) fallback();
+    },
+    dispose() {
+      running = false;
+      available = false;
+      schedule();
+      resizeObserver.disconnect();
+      intersectionObserver.disconnect();
+      document.removeEventListener('visibilitychange', schedule);
+      canvas.removeEventListener('webglcontextlost', loseContext);
+      canvas.removeEventListener('webglcontextrestored', restoreContext);
+      if (pipeline) {
+        gl.deleteProgram(pipeline.flake);
+        gl.deleteProgram(pipeline.storms);
+        gl.deleteBuffer(pipeline.quad);
+        gl.deleteBuffer(pipeline.stream);
+        gl.deleteTexture(pipeline.texture);
+        pipeline = null;
+      }
+      fallback();
     },
   };
 }

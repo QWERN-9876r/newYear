@@ -34,7 +34,6 @@ let skew = 0
 let seenTransition = 0
 let transitionAt = 0
 let awardTimer = 0
-let pulseTimer = 0
 let messageTimer = 0
 let busy = false
 let polling = false
@@ -196,21 +195,28 @@ func render(force bool) {
 
 func hideAward() {
   clearTimeout(awardTimer)
-  clearTimeout(pulseTimer)
   award.hidden = true
 }
 
-func showAward(label string, rows any[], buzz bool) {
+func showAward(label string, rows any[]) {
   hideAward()
   const html = rows.map(item => `<div><strong>+${esc(item.points)}</strong><span>${item.points == 1 ? 'балл' : 'балла'}</span>${item.team ? `<small>${esc(item.team)}</small>` : ''}</div>`).join('')
   const content = award.querySelector('.award-body') as HTMLElement
   content.innerHTML = `<p>${esc(label)}</p><section class="${rows.length > 1 ? 'pair' : ''}">${html}</section>`
   award.hidden = false
-  if buzz { pulseTimer = window.setTimeout(() => navigator.vibrate?.([45, 55, 75]), 120) }
   awardTimer = window.setTimeout(() => { award.hidden = true }, 2200)
 }
 
 func revealEffects() {
+  if role == 'player' {
+    const points = Number(state.reveal.own)
+    if points > 0 {
+      showAward(state.game == 1 ? 'Баллы вашей команды' : 'Верно!', [{ points }])
+      audio.play('score', points)
+      navigator.vibrate?.([90, 65, 125])
+    }
+    return
+  }
   const winning any[] = []
   if state.game == 1 {
     for let team = 0; team < 2; team++ {
@@ -218,16 +224,16 @@ func revealEffects() {
       if points > 0 { winning.push({ points, team: state.teamNames[team] }) }
     }
   } else if state.reveal.correctCount > 0 { winning.push({ points: 1 }) }
-  if role == 'host' {
-    if winning.length > 0 { audio.play('score', Math.max(...winning.map(item => Number(item.points)))) }
-    if state.game == 0 {
-      const round = state.roundId
-      setTimeout(() => { if state?.roundId == round && state.phase == 'revealed' { audio.play('sleigh') } }, winning.length > 0 ? 2200 : 0)
+  if winning.length > 0 {
+    const points = Math.max(...winning.map(item => Number(item.points)))
+    audio.play('score', points, `party-score:${api}:${room}`, state.roundId)
+    if role == 'tv' {
+      showAward(state.game == 1 ? 'Баллы за раунд' : 'За верный ответ', winning)
     }
-  } else if role == 'tv' && winning.length > 0 {
-    showAward(state.game == 1 ? 'Баллы за раунд' : 'За верный ответ', winning, false)
-  } else if role == 'player' && state.reveal.own > 0 {
-    showAward(state.game == 1 ? 'Баллы вашей команды' : 'Верно!', [{ points: state.reveal.own }], true)
+  }
+  if role == 'host' && state.game == 0 {
+    const round = state.roundId
+    setTimeout(() => { if state?.roundId == round && state.phase == 'revealed' { audio.play('sleigh') } }, winning.length > 0 ? 2200 : 0)
   }
 }
 
@@ -273,7 +279,7 @@ func apply(next any) {
     audio.play('close')
   }
   render(false)
-  if previous != null && previous.roundId == state.roundId && previous.phase != 'revealed' && state.phase == 'revealed' {
+  if previous != null && state.phase == 'revealed' && (previous.roundId != state.roundId || previous.phase != 'revealed') {
     revealEffects()
   }
 }
@@ -447,6 +453,7 @@ async func run(task func() Promise<void>) {
 }
 
 document.addEventListener('click', event => {
+  audio.wake()
   if role == 'tv' {
     if document.fullscreenEnabled && document.fullscreenElement == null {
       document.documentElement.requestFullscreen().catch(() => {
@@ -455,7 +462,6 @@ document.addEventListener('click', event => {
     }
     return
   }
-  if role == 'host' { audio.wake() }
   const target = event.target as Element
   const button = target.closest<HTMLElement>('[data-click], [data-choice], [data-captain]')
   if button != null { run(() => click(button)) }
@@ -464,6 +470,7 @@ document.addEventListener('submit', event => {
   const form = event.target as HTMLFormElement
   if form.dataset.form == null { return }
   event.preventDefault()
+  audio.wake()
   const pending = form.dataset.form == 'add-test-player' ? form.querySelector<HTMLButtonElement>('button[type="submit"]') : null
   if pending != null { pending.disabled = true }
   run(() => submit(form)).finally(() => {

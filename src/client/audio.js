@@ -4,13 +4,15 @@ export function createPartyAudio() {
   let localClip;
   let demoClip;
   let recordingTimer;
-  let enabled = localStorage.getItem('party-effects') !== 'off';
+  const enabled = () => localStorage.getItem('party-effects') !== 'off';
 
   function wake() {
     const Context = globalThis.AudioContext ?? globalThis.webkitAudioContext;
     if (!Context) return;
-    context ??= new Context();
-    if (context.state !== 'running') context.resume().catch(() => {});
+    try {
+      context ??= new Context();
+      if (context.state !== 'running') context.resume().catch(() => {});
+    } catch { /* Audio availability should never block a game control. */ }
   }
 
   function stopEffects() {
@@ -55,8 +57,19 @@ export function createPartyAudio() {
     source.start(start);
   }
 
-  function play(cue, points = 1) {
-    if (!enabled || !context || context.state !== 'running') return;
+  function play(cue, points = 1, scoreKey = '', roundId = 0) {
+    if (!enabled() || !context) return;
+    if (context.state !== 'running') {
+      const expires = performance.now() + 750;
+      context.resume().then(() => {
+        if (context.state === 'running' && performance.now() < expires) play(cue, points, scoreKey, roundId);
+      }).catch(() => {});
+      return;
+    }
+    if (scoreKey) {
+      if (Number(localStorage.getItem(scoreKey)) >= roundId) return;
+      localStorage.setItem(scoreKey, String(roundId));
+    }
     stopEffects();
     const bus = context.createGain();
     bus.gain.value = .7;
@@ -64,10 +77,10 @@ export function createPartyAudio() {
     active = bus;
     const start = context.currentTime + .025;
     if (cue === 'score') {
-      bell(bus, 659.25, start + .085, .38, .082);
-      bell(bus, 880, start + .175, .41, .072);
-      bell(bus, 1108.73, start + .255, .46, .06);
-      if (points > 1) bell(bus, 1318.51, start + .345, .44, .047);
+      bell(bus, 659.25, start + .025, .38, .135);
+      bell(bus, 880, start + .115, .41, .115);
+      bell(bus, 1108.73, start + .195, .46, .094);
+      if (points > 1) bell(bus, 1318.51, start + .285, .44, .073);
     } else if (cue === 'storm') {
       wind(bus, start);
       bell(bus, 987.77, start + .92, .4, .037);
@@ -122,11 +135,11 @@ export function createPartyAudio() {
       wake();
       if (context) context.resume().then(() => play('score')).catch(() => {});
     },
-    enabled: () => enabled,
+    enabled,
     toggle() {
-      enabled = !enabled;
-      localStorage.setItem('party-effects', enabled ? 'on' : 'off');
-      if (!enabled) stopEffects();
+      const next = !enabled();
+      localStorage.setItem('party-effects', next ? 'on' : 'off');
+      if (!next) stopEffects();
     },
   };
 }

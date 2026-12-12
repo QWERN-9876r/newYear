@@ -50,9 +50,20 @@ export func createIntake(db any, signature func(Uint8Array, string) bool) func(R
   const photoById = db.query('SELECT mime, photo FROM guest_submissions WHERE id = ?')
 
   async func submit(request Request) Response {
-    if !matches(bearer(request), invite) { return problem('Откройте ссылку на анкету из приглашения.', 403) }
-    if !(request.headers.get('content-type') ?? '').startsWith('multipart/form-data;') { return problem('Отправьте ответы через анкету.', 415) }
-    const form = await request.formData()
+    const token = bearer(request)
+    if token != '' && !matches(token, invite) { return problem('Откройте ссылку на анкету из приглашения.', 403) }
+    if !(request.headers.get('content-type') ?? '').startsWith('multipart/form-data;') {
+      if token == '' { return problem('Откройте ссылку на анкету из приглашения.', 403) }
+      return problem('Отправьте ответы через анкету.', 415)
+    }
+    const form, invalid = try await request.formData()
+    if invalid != null { return problem('Не удалось прочитать анкету. Выберите фото заново и повторите отправку.', 400) }
+    if token == '' {
+      const provided = form.get('invite')
+      if typeof provided != 'string' || provided.length != invite.length || !matches(provided, invite) {
+        return problem('Откройте ссылку на анкету из приглашения.', 403)
+      }
+    }
     const id = form.get('id')
     if typeof id != 'string' || !/^[a-f0-9]{36}$/.test(id) { return problem('Обновите страницу анкеты и повторите отправку.', 400) }
     if find.get(id) != null { return reply({ ok: true }, 200, {}) }

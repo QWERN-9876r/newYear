@@ -29,16 +29,24 @@ export async func preparePhoto(file File) Blob {
     image.src = url
     await image.decode()
     const scale = Math.min(1, 1800 / Math.max(image.naturalWidth, image.naturalHeight))
-    const surface = document.createElement('canvas')
-    surface.width = Math.max(1, Math.round(image.naturalWidth * scale))
-    surface.height = Math.max(1, Math.round(image.naturalHeight * scale))
-    const context = surface.getContext('2d')
-    if context == null { throw new Error('Изображение недоступно.') }
-    context.fillStyle = '#ffffff'
-    context.fillRect(0, 0, surface.width, surface.height)
-    context.drawImage(image, 0, 0, surface.width, surface.height)
-    return await new Promise((resolve, reject) => {
-      surface.toBlob(blob => { if blob == null { reject(new Error('Фото недоступно.')) } else { resolve(blob) } }, 'image/jpeg', .88)
-    })
+    const photo = await encodePhoto(image, scale, .88)
+    const uploadTarget = 700 * 1024
+    if photo.size <= uploadTarget { return photo }
+    const shrink = Math.max(.60, Math.min(.90, Math.sqrt(uploadTarget / photo.size)))
+    return await encodePhoto(image, scale * shrink, .80)
   } catch { throw new Error('Браузер не смог открыть фото. Попробуйте JPEG, PNG или WebP.') }
+}
+
+async func encodePhoto(image HTMLImageElement, scale number, quality number) Blob {
+  const canvas = document.createElement('canvas')
+  canvas.width = Math.max(1, Math.round(image.naturalWidth * scale))
+  canvas.height = Math.max(1, Math.round(image.naturalHeight * scale))
+  const context = canvas.getContext('2d')
+  if context == null { throw new Error('Изображение недоступно.') }
+  context.fillStyle = '#ffffff'
+  context.fillRect(0, 0, canvas.width, canvas.height)
+  context.drawImage(image, 0, 0, canvas.width, canvas.height)
+  return await new Promise((resolve, reject) => {
+    canvas.toBlob(blob => { if blob == null { reject(new Error('Фото недоступно.')) } else { resolve(blob) } }, 'image/jpeg', quality)
+  })
 }

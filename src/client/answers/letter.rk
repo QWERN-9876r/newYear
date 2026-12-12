@@ -3,12 +3,32 @@ import { preparePhoto } from './photo.rk'
 
 type Stage 'editing' | 'sending' | 'delivering' | 'sent'
 
+func retryable(failure any) bool {
+  return failure instanceof Error && (failure.cause == 'network' || failure.cause == 502 || failure.cause == 504)
+}
+
 export store GuestLetter(invite string) {
   const invited = /^[a-f0-9]{36}$/.test(invite)
   const id = Array.from(crypto.getRandomValues(new Uint8Array(18)), byte => byte.toString(16).padStart(2, '0')).join('')
   public state stage Stage = 'editing'
   public state message = invited ? '' : 'Для отправки откройте ссылку из приглашения ведущего.'
   public derived canSend = invited && stage == 'editing'
+
+  async func upload(fields FormData) {
+    // Keep the invitation in the multipart body, so the browser can send a single request.
+    const options = { method: 'POST', body: fields }
+    try { await intakeRequest('/answers', options, 60000) } catch failure {
+      if !retryable(failure) { throw failure }
+      message = 'Связь прервалась. Повторяем отправку…'
+      await new Promise(resolve => { window.setTimeout(resolve, 750) })
+      try { await intakeRequest('/answers', options, 60000) } catch retryFailure {
+        if retryable(retryFailure) {
+          throw new Error('Связь с сервером снова прервалась. Ответы остались в форме. Повторите отправку, когда сеть восстановится.')
+        }
+        throw retryFailure
+      }
+    }
+  }
 
   public async func send(fields FormData) {
     const file = fields.get('photo')
@@ -17,9 +37,10 @@ export store GuestLetter(invite string) {
     message = 'Готовим фото к отправке…'
     try {
       fields.set('id', id)
+      fields.set('invite', invite)
       fields.set('photo', await preparePhoto(file), 'photo.jpg')
       message = 'Отправляем письмо…'
-      await intakeRequest('/answers', { method: 'POST', headers: { authorization: `Bearer ${invite}` }, body: fields })
+      await upload(fields)
       stage = 'delivering'
     } catch failure {
       message = failure instanceof Error ? failure.message : 'Не удалось отправить письмо. Попробуйте ещё раз.'

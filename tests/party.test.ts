@@ -256,7 +256,7 @@ test('guest letters and photos require an invitation to send and a PIN session t
   const send = (path: string, method = 'GET', token = '', body?: BodyInit) => handle(new Request(endpoint + path, {
     method,
     headers: {
-      authorization: `Bearer ${token}`,
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
       ...(typeof body === 'string' ? { 'content-type': 'application/json' } : {}),
     },
     body,
@@ -272,7 +272,12 @@ test('guest letters and photos require an invitation to send and a PIN session t
   expect((await send('/solutions')).status).toBe(401);
   expect((await send(`/solutions/photos/${id}`)).status).toBe(401);
   expect((await send('/solutions/login', 'POST', '', JSON.stringify({ pin: '0000' }))).status).toBe(403);
-  expect((await send('/answers', 'POST', Bun.env.PARTY_ANSWERS_KEY, fields)).status).toBe(201);
+  fields.set('invite', 'incorrect');
+  expect((await send('/answers', 'POST', '', fields)).status).toBe(403);
+  fields.set('invite', Bun.env.PARTY_ANSWERS_KEY ?? '');
+  expect((await send('/answers', 'POST', '', fields)).status).toBe(201);
+  expect((await send('/answers', 'POST', '', fields)).status).toBe(200);
+  fields.delete('invite');
   expect((await send('/answers', 'POST', Bun.env.PARTY_ANSWERS_KEY, fields)).status).toBe(200);
   expect((await send('/solutions', 'GET', Bun.env.PARTY_ANSWERS_KEY)).status).toBe(401);
   const login = await send('/solutions/login', 'POST', '', JSON.stringify({ pin: Bun.env.PARTY_SOLUTIONS_PIN }));

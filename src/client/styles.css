@@ -86,6 +86,7 @@ small, .hint { color: var(--muted); }
 .roster li { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem .65rem; border-top: 1px solid var(--line); padding-top: .55rem; }
 .roster li span { flex: 1 1 130px; overflow-wrap: anywhere; }
 .roster select { width: auto; }
+.team-controls { margin-top: .75rem; }
 .host-prompt { font: 700 clamp(20px,4vw,29px)/1.25 Georgia,serif; margin-top: 1rem; overflow-wrap: anywhere; }
 .action-row { margin-top: 1rem; }
 .judge { margin-top: 1rem; }
@@ -144,7 +145,7 @@ html[data-role="tv"] #back-snow { display: block; position: fixed; }
 .concert[data-phase="listening"] .record { animation: spin 3.4s linear infinite; }
 @keyframes spin { to { rotate: 360deg; } }
 .team-score { display: flex; flex-wrap: wrap; gap: .55rem; justify-content: center; }
-.team-score span { padding: .35rem .7rem; border: 1px solid #dba750; border-radius: 8px; }
+.team-score span { min-width: 0; padding: .35rem .7rem; border: 1px solid #dba750; border-radius: 8px; overflow-wrap: anywhere; }
 .team-score strong { font-variant-numeric: tabular-nums; }
 .timer { color: var(--dark); background: var(--gold); padding: .2em .5em; border-radius: 8px; font-variant-numeric: tabular-nums; }
 .album { align-content: space-around; }
@@ -172,10 +173,11 @@ html[data-role="tv"] #back-snow { display: block; position: fixed; }
 @keyframes award-number { from { opacity: 0; transform: translateY(10px) scale(.7); } 65% { opacity:1; transform:scale(1.05); } to { opacity: 1; transform:none; } }
 .award-body p { font: 700 clamp(20px,4vw,42px)/1.06 Georgia,serif; }
 .award-body section { display: grid; gap: 12px; justify-items: center; }
-.award-body section.pair { grid-template-columns: repeat(2,minmax(0,1fr)); }
+.award-body section.group { grid-template-columns: repeat(var(--award-columns),minmax(0,1fr)); }
 .award-body section div { display: grid; justify-items: center; }
 .award-body strong { font: 750 clamp(115px,26vw,240px)/1 Georgia,serif; letter-spacing: -.075em; padding-inline: .04em .1em; background: linear-gradient(#fff5bb,#ffcf52 50%,#ee9839); background-clip: text; -webkit-text-fill-color: transparent; filter: drop-shadow(0 4px 0 #805322); }
-.award-body .pair strong { font-size: clamp(74px,18vw,180px); }
+.award-body .group strong { font-size: clamp(35px,10.5vw,150px); }
+.award-body small { overflow-wrap: anywhere; }
 .award-body span, .award-body small { color: var(--cream); font-size: clamp(16px,3vw,30px); }
 
 @media (max-width: 680px) { .lobby-grid { grid-template-columns: 1fr; } }

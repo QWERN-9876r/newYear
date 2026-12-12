@@ -1,7 +1,8 @@
 import { randomBytes, randomInt } from 'node:crypto'
 
 export const gameNames = ['Кто из наших?', 'Музыкальный батл', 'Что было дальше?']
-export const teamNames = ['Мандарины', 'Снежки']
+const defaultTeamNames = ['Мандарины', 'Снежки']
+const roomLimit = 10
 
 type Player { id, token, name, fact string; team, facts, photos number; test bool }
 type Track { title, artist string }
@@ -21,12 +22,14 @@ export type Room {
   facts string[]
   tracks Track[]
   photos Photo[]
+  teamNames string[]
   captains string[]
   teams number[]
   answers { [string]: Vote }
   marks { [string]: Mark }
   reveal ?Reveal
   tiebreak bool
+  tiebreakTeams number[]
 }
 
 export func secret() string {
@@ -61,7 +64,8 @@ export func createRoom() Room {
     id: randomBytes(4).toString('hex'), hostToken: secret(), screenToken: secret(), invite: secret(),
     version: 1, updated: Date.now(), phase: 'lobby', game: -1, round: 0, roundId: 0, deadline: 0,
     transition: null, players: [], facts: [], tracks: demoTracks.map(track => ({ ...track })), photos: [{ ...demoPhoto }],
-    captains: ['', ''], teams: [0, 0], answers: {}, marks: {}, reveal: null, tiebreak: false,
+    teamNames: [...defaultTeamNames], captains: ['', ''], teams: [0, 0], answers: {}, marks: {}, reveal: null,
+    tiebreak: false, tiebreakTeams: [],
   }
 }
 
@@ -90,7 +94,7 @@ export func authenticate(room Room, token string) ?Actor {
 }
 
 func assignCaptains(room Room) {
-  for let team = 0; team < 2; team++ {
+  for let team = 0; team < room.teams.length; team++ {
     const captain = findPlayer(room, room.captains[team])
     if captain == null || captain.team != team {
       room.captains[team] = room.players.find(player => player.team == team)?.id ?? ''
@@ -98,16 +102,34 @@ func assignCaptains(room Room) {
   }
 }
 
+func teamNames(room Room) string[] { return room.teamNames ?? defaultTeamNames }
+
+func activeTeams(room Room) number[] {
+  return room.teams.map((score, team) => team).filter(team => room.captains[team] != '')
+}
+
+func roundTeams(room Room) number[] {
+  return room.tiebreak ? room.tiebreakTeams ?? activeTeams(room) : activeTeams(room)
+}
+
+func tiedLeaders(room Room) number[] {
+  const active = activeTeams(room)
+  const best = Math.max(...active.map(team => room.teams[team]))
+  return active.filter(team => room.teams[team] == best)
+}
+
 export func join(room Room, name any) Player {
   if room.phase != 'lobby' { fail('Игра уже началась. Откройте её с телефона, с которого подключались.') }
-  if room.players.length >= 10 { fail('В комнате уже десять игроков.') }
+  if room.players.length >= roomLimit { fail('В комнате уже десять игроков.') }
   const nickname = clean(name, 32, 'Имя')
   if nickname == '' { fail('Введите имя.') }
   if room.players.some(player => player.name.toLowerCase() == nickname.toLowerCase()) {
     fail('Это имя уже занято. Добавьте, например, первую букву фамилии.')
   }
-  const oranges = room.players.filter(player => player.team == 0).length
-  const player Player = { id: secret(), token: secret(), name: nickname, fact: '', team: oranges * 2 <= room.players.length ? 0 : 1, facts: 0, photos: 0, test: false }
+  const sizes = room.teams.map(() => 0)
+  for member in room.players { sizes[member.team]++ }
+  const team = sizes.indexOf(Math.min(...sizes))
+  const player Player = { id: secret(), token: secret(), name: nickname, fact: '', team, facts: 0, photos: 0, test: false }
   room.players.push(player)
   assignCaptains(room)
   return player
@@ -127,6 +149,7 @@ func enterGame(room Room, game number, now number) {
   room.game = game
   room.round = 0
   room.tiebreak = false
+  room.tiebreakTeams = []
   resetRound(room)
   const start = now + 1300
   room.transition = { id: room.roundId, from: previous, to: game, start, change: start + 960, end: start + 2400 }
@@ -180,7 +203,7 @@ func recordReveal(room Room) {
     const track = room.tracks[room.round]
     heading = room.tiebreak ? 'Мелодия ведущего' : track.title
     detail = room.tiebreak ? '' : track.artist
-    for let team = 0; team < 2; team++ {
+    for team in roundTeams(room) {
       const key = String(team)
       const mark = room.marks[key]
       const earned = mark == null ? 0 : Number(mark.title) + Number(mark.artist && !room.tiebreak)
@@ -286,8 +309,19 @@ export func action(room Room, actor Actor, value any, now number, hasMedia func(
       player.fact = clean(value.fact, 240, 'Семейный факт')
       return
     }
+    if name == 'team-name' {
+      if room.phase != 'lobby' || room.captains[player.team] != player.id { fail('Название меняет капитан команды до начала игры.') }
+      if value.team != player.team { fail('Команда изменилась. Проверьте её название.') }
+      const title = clean(value.name, 32, 'Название команды')
+      if title == '' { fail('Введите название команды.') }
+      const names = teamNames(room)
+      if names.some((entry, team) => team != player.team && entry.toLowerCase() == title.toLowerCase()) { fail('Такое название уже занято.') }
+      room.teamNames = names.map((entry, team) => team == player.team ? title : entry)
+      return
+    }
     if name != 'answer' || value.roundId != room.roundId { fail('Этот раунд уже сменился.') }
     if room.game == 1 && room.captains[player.team] != player.id { fail('Ответ отправляет капитан команды.') }
+    if room.game == 1 && room.tiebreak && !roundTeams(room).includes(player.team) { fail('В тай-брейке отвечают команды-лидеры.') }
     const key = room.game == 1 ? String(player.team) : player.id
     if room.answers[key] != null { return }
     if room.phase != 'open' || room.deadline <= now { fail('Приём ответов закрыт.') }
@@ -317,9 +351,17 @@ export func action(room Room, actor Actor, value any, now number, hasMedia func(
     room.players = room.players.filter(player => player.id != value.playerId)
     assignCaptains(room)
   case 'settings': settings(room, value, hasMedia)
+  case 'add-team':
+    if room.phase != 'lobby' || room.teams.length >= roomLimit { fail('В лобби можно создать до десяти команд.') }
+    const names = teamNames(room)
+    let number = names.length + 1
+    for names.some(entry => entry.toLowerCase() == `команда ${number}`) { number++ }
+    room.teamNames = [...names, `Команда ${number}`]
+    room.captains.push('')
+    room.teams.push(0)
   case 'team':
     const member = findPlayer(room, value.playerId)
-    if room.phase != 'lobby' || member == null || (value.team != 0 && value.team != 1) { fail('Команда недоступна.') }
+    if room.phase != 'lobby' || member == null || !Number.isInteger(value.team) || value.team < 0 || value.team >= room.teams.length { fail('Команда недоступна.') }
     if member != null {
       member.team = value.team
       assignCaptains(room)
@@ -334,11 +376,13 @@ export func action(room Room, actor Actor, value any, now number, hasMedia func(
   case 'grade':
     const key = String(value.team)
     if room.game != 1 || room.phase != 'closed' || room.roundId != value.roundId ||
-        !['0', '1'].includes(key) || room.answers[key] == null { fail('Этот ответ нельзя оценить.') }
+        !roundTeams(room).some(team => String(team) == key) || room.answers[key] == null { fail('Этот ответ нельзя оценить.') }
     room.marks[key] = { title: value.title == true, artist: value.artist == true && !room.tiebreak }
   case 'tiebreak':
-    if room.game != 1 || room.phase != 'gameOver' || room.teams[0] != room.teams[1] { fail('Тай-брейк доступен при ничьей.') }
+    const leaders = tiedLeaders(room)
+    if room.game != 1 || room.phase != 'gameOver' || leaders.length < 2 { fail('Тай-брейк доступен при ничьей за первое место.') }
     room.tiebreak = true
+    room.tiebreakTeams = leaders
     resetRound(room)
   default: fail('Неизвестное действие.')
   }
@@ -351,7 +395,8 @@ export func snapshot(room Room, actor Actor, now number) any {
   const lobby = room.phase == 'lobby'
   const fact = room.game == 0 ? findPlayer(room, room.facts[room.round]) : null
   const photo = room.game == 2 ? room.photos[room.round] : null
-  const eligible = player != null && (room.game != 1 || room.captains[player.team] == player.id)
+  const playingTeams = roundTeams(room)
+  const eligible = player != null && (room.game != 1 || (room.captains[player.team] == player.id && playingTeams.includes(player.team)))
   const submitted = Object.keys(room.answers).length
   let publicReveal any = null
   if room.reveal != null {
@@ -365,7 +410,8 @@ export func snapshot(room Room, actor Actor, now number) any {
     id: room.id, role: actor.role, version: room.version, now,
     game: room.game, phase: room.phase, round: room.round, roundId: room.roundId, count: roundCount(room),
     deadline: room.deadline, transition: room.transition, tiebreak: room.tiebreak,
-    teamNames, teams: room.teams, captains: room.captains,
+    teamNames: teamNames(room), teams: room.teams, captains: room.captains, activeTeams: activeTeams(room), roundTeams: playingTeams,
+    canTiebreak: room.game == 1 && room.phase == 'gameOver' && tiedLeaders(room).length > 1,
     players: room.players.map(member => ({ id: member.id, name: member.name, team: member.team, facts: member.facts, photos: member.photos, ready: lobby && Boolean(member.fact), test: host && member.test == true })),
     factCount: room.players.filter(member => Boolean(member.fact)).length,
     prompt: room.game == 0 ? fact?.fact ?? '' : photo?.question ?? '',

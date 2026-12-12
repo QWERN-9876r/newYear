@@ -34,6 +34,7 @@ let skew = 0
 let seenTransition = 0
 let transitionAt = 0
 let awardTimer = 0
+let pendingAward = false
 let messageTimer = 0
 let busy = false
 let polling = false
@@ -177,20 +178,40 @@ func render(force bool) {
     return
   }
   if !force && transitionAt != 0 && now() < transitionAt + 960 && screenKey != '' { return }
-  const phoneKey = `${state.roundId}:${state.phase}:${state.eligible}:${state.ownAnswer != null}:${state.game == 0 ? state.players.length : 0}:${state.phase == 'lobby' ? state.own?.fact : ''}:${picked}`
-  const signature = role == 'player' ? phoneKey : `${state.version}`
+  const team = state.own?.team
+  const lobbyDetails = state.phase == 'lobby' && state.own != null ? [state.own.fact, team, state.teamNames[team], state.captains[team]] : []
+  const signature = role == 'player' ? JSON.stringify([
+    state.roundId, state.phase, state.eligible, state.ownAnswer != null,
+    state.game == 0 ? state.players.length : 0, lobbyDetails, picked,
+  ]) : `${state.version}`
   if !force && signature == screenKey { return }
   screenKey = signature
   const joinLink = state.connect != null ? links('player', state.connect.invite, '') : ''
   if role == 'tv' {
     view.innerHTML = tvView(state, joinLink, api)
   } else if role == 'player' {
-    view.innerHTML = phoneView(state, picked)
+    renderPhone()
   } else {
     const tvLink = state.connect != null ? links('tv', '', state.connect.screenToken) : ''
     view.innerHTML = hostView(state, joinLink, tvLink, audio.enabled(), state.transition != null && now() < state.transition.end)
   }
   timer()
+}
+
+func renderPhone() {
+  const drafts = Array.from(view.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('[data-form="fact"] textarea, [data-form="team-name"] input')).map(field => ({
+    selector: `[data-form="${field.form?.dataset.form}"] [name="${field.name}"]`,
+    team: field.form?.dataset.team, value: field.value, original: field.defaultValue,
+    focused: field == document.activeElement,
+  }))
+  view.innerHTML = phoneView(state, picked)
+  for draft in drafts {
+    const field = view.querySelector<HTMLInputElement | HTMLTextAreaElement>(draft.selector)
+    if field != null && field.form?.dataset.team == draft.team {
+      if draft.value != draft.original && field.defaultValue == draft.original { field.value = draft.value }
+      if draft.focused { field.focus({ preventScroll: true }) }
+    }
+  }
 }
 
 func hideAward() {
@@ -202,9 +223,14 @@ func showAward(label string, rows any[]) {
   hideAward()
   const html = rows.map(item => `<div><strong>+${esc(item.points)}</strong><span>${item.points == 1 ? 'балл' : 'балла'}</span>${item.team ? `<small>${esc(item.team)}</small>` : ''}</div>`).join('')
   const content = award.querySelector('.award-body') as HTMLElement
-  content.innerHTML = `<p>${esc(label)}</p><section class="${rows.length > 1 ? 'pair' : ''}">${html}</section>`
+  const columns = Math.min(rows.length, 5)
+  content.innerHTML = `<p>${esc(label)}</p><section class="${columns > 1 ? 'group' : ''}" style="--award-columns:${columns}">${html}</section>`
   award.hidden = false
   awardTimer = window.setTimeout(() => { award.hidden = true }, 2200)
+}
+
+func vibrate() bool {
+  try { return navigator.vibrate?.([140, 80, 160]) == true } catch { return false }
 }
 
 func revealEffects() {
@@ -212,29 +238,21 @@ func revealEffects() {
     const points = Number(state.reveal.own)
     if points > 0 {
       showAward(state.game == 1 ? 'Баллы вашей команды' : 'Верно!', [{ points }])
+      vibrate()
       audio.play('score', points)
-      navigator.vibrate?.([90, 65, 125])
     }
     return
   }
+  if role != 'tv' { return }
   const winning any[] = []
   if state.game == 1 {
-    for let team = 0; team < 2; team++ {
+    const active number[] = state.activeTeams
+    for team in active {
       const points = Number(state.reveal.points[team] ?? 0)
       if points > 0 { winning.push({ points, team: state.teamNames[team] }) }
     }
   } else if state.reveal.correctCount > 0 { winning.push({ points: 1 }) }
-  if winning.length > 0 {
-    const points = Math.max(...winning.map(item => Number(item.points)))
-    audio.play('score', points, `party-score:${api}:${room}`, state.roundId)
-    if role == 'tv' {
-      showAward(state.game == 1 ? 'Баллы за раунд' : 'За верный ответ', winning)
-    }
-  }
-  if role == 'host' && state.game == 0 {
-    const round = state.roundId
-    setTimeout(() => { if state?.roundId == round && state.phase == 'revealed' { audio.play('sleigh') } }, winning.length > 0 ? 2200 : 0)
-  }
+  if winning.length > 0 { showAward(state.game == 1 ? 'Баллы за раунд' : 'За верный ответ', winning) }
 }
 
 func transitionTo(change any) {
@@ -279,7 +297,13 @@ func apply(next any) {
     audio.play('close')
   }
   render(false)
-  if previous != null && state.phase == 'revealed' && (previous.roundId != state.roundId || previous.phase != 'revealed') {
+  if state.phase != 'revealed' {
+    pendingAward = false
+  } else if previous != null && (previous.roundId != state.roundId || previous.phase != 'revealed') {
+    pendingAward = true
+  }
+  if pendingAward && !document.hidden {
+    pendingAward = false
     revealEffects()
   }
 }
@@ -350,6 +374,9 @@ async func submit(form HTMLFormElement) {
       form.querySelector<HTMLInputElement>('[name="name"]')?.focus()
     }
   case 'fact': await send({ action: 'fact', fact: String(fields.get('fact') ?? '') })
+  case 'team-name':
+    await send({ action: 'team-name', team: Number(form.dataset.team), name: String(fields.get('name') ?? '') })
+    message('Название команды сохранено.', 3500)
   case 'music': await send({ action: 'answer', roundId: state.roundId, title: String(fields.get('title') ?? ''), artist: String(fields.get('artist') ?? '') })
   case 'settings':
     collectEditor()
@@ -406,6 +433,12 @@ async func click(button HTMLElement) {
     if picked != '' { await send({ action: 'answer', roundId: state.roundId, option: picked }) }
   case 'advance': await hostAdvance()
   case 'tiebreak': await send({ action: 'tiebreak' })
+  case 'add-team': await send({ action: 'add-team' })
+  case 'vibration-test':
+    const result = navigator.vibrate == null ? 'В этом браузере веб-вибрация недоступна.'
+      : vibrate() ? 'Браузер принял запрос на вибрацию.' : 'Браузер отклонил запрос на вибрацию.'
+    const hint = navigator.userAgent.includes('Android') ? ' Если импульса нет, переключите телефон в режим «Вибрация» или «Звук».' : ''
+    message(result + hint, 7000)
   case 'effects': audio.toggle(); render(true)
   case 'sound-test': audio.test()
   case 'new-room':
@@ -453,7 +486,6 @@ async func run(task func() Promise<void>) {
 }
 
 document.addEventListener('click', event => {
-  audio.wake()
   if role == 'tv' {
     if document.fullscreenEnabled && document.fullscreenElement == null {
       document.documentElement.requestFullscreen().catch(() => {
@@ -462,6 +494,7 @@ document.addEventListener('click', event => {
     }
     return
   }
+  audio.wake()
   const target = event.target as Element
   const button = target.closest<HTMLElement>('[data-click], [data-choice], [data-captain]')
   if button != null { run(() => click(button)) }

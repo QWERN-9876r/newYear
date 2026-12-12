@@ -159,6 +159,96 @@ test('only the lobby host can manage test players within the room limit', async 
   await act(host.token, { ...remove, playerId: full.players[1].id }, 400);
 });
 
+test('a third team can be named by its captain, score and break a tie for first', async () => {
+  const originalNow = Date.now;
+  let now = originalNow();
+  Date.now = () => now;
+  try {
+    const host = await request('/rooms', 'POST', '', {}, 201);
+    const base = `/rooms/${host.room}`;
+    const get = (token: string) => request(`${base}/state`, 'GET', token);
+    const act = (token: string, data: object, status = 200) => request(`${base}/action`, 'POST', token, data, status);
+    async function advance() {
+      const { phase, roundId } = await get(host.token);
+      return act(host.token, { action: 'advance', phase, roundId });
+    }
+    const lobby = await get(host.token);
+    const tv = lobby.connect.screenToken;
+    const addTeam = { action: 'add-team' };
+    await act(tv, addTeam, 400);
+    expect((await act(host.token, addTeam)).teamNames).toEqual(['Мандарины', 'Снежки', 'Команда 3']);
+    const [first, second, third, member] = await Promise.all(['Ира', 'Миша', 'Оля', 'Женя'].map(name =>
+      request(`${base}/join`, 'POST', '', { name, invite: lobby.connect.invite }, 201),
+    ));
+    const next = await act(host.token, addTeam);
+    expect(next.activeTeams).toEqual([0, 1, 2]);
+    expect(next.teams).toEqual([0, 0, 0, 0]);
+    const rename = { action: 'team-name', team: 2, name: '  Полярники  ' };
+    await act(member.token, { ...rename, team: 0 }, 400);
+    await act(first.token, rename, 400);
+    await act(host.token, rename, 400);
+    await act(third.token, { ...rename, name: 'СНЕЖКИ' }, 400);
+    await act(third.token, { ...rename, name: '   ' }, 400);
+    expect((await act(third.token, rename)).teamNames[2]).toBe('Полярники');
+    expect((await get(tv)).teamNames[2]).toBe('Полярники');
+
+    await act(first.token, { action: 'fact', fact: 'Собрала пряничный домик' });
+    await act(third.token, { action: 'fact', fact: 'Украшала ёлку в перчатках' });
+    await act(host.token, { action: 'settings', tracks: [lobby.settings.tracks[0]], photos: lobby.settings.photos });
+    let state = await advance();
+    await act(third.token, rename, 400);
+    now = state.transition.end + 1;
+    for (let round = 0; round < 2; round++) {
+      for (let phase = 0; phase < 4; phase++) await advance();
+    }
+    state = await advance();
+    now = state.transition.end + 1;
+    state = await advance();
+    now = state.deadline + 1;
+    const music = await get(third.token);
+    expect(music.roundTeams).toEqual([0, 1, 2]);
+    const answer = { action: 'answer', roundId: music.roundId, title: 'Песня', artist: '' };
+    await act(member.token, answer, 400);
+    for (const captain of [first, second, third]) await act(captain.token, answer);
+    await advance();
+    const grade = { action: 'grade', roundId: music.roundId, title: true };
+    await act(host.token, { ...grade, team: 3 }, 400);
+    for (const team of [0, 2]) await act(host.token, { ...grade, team });
+    expect((await advance()).teams).toEqual([1, 0, 1, 0]);
+    expect((await get(member.token)).reveal.own).toBe(1);
+    expect((await get(second.token)).reveal.own).toBe(0);
+    expect((await advance()).canTiebreak).toBe(true);
+
+    await act(host.token, { action: 'tiebreak' });
+    const tie = await advance();
+    expect(tie.roundTeams).toEqual([0, 2]);
+    expect((await get(second.token)).eligible).toBe(false);
+    const tieAnswer = { ...answer, roundId: tie.roundId };
+    await act(second.token, tieAnswer, 400);
+    await act(third.token, tieAnswer);
+    await advance();
+    await act(host.token, { ...grade, team: 2, roundId: tie.roundId });
+    expect((await advance()).teams).toEqual([1, 0, 2, 0]);
+    expect((await advance()).canTiebreak).toBe(false);
+  } finally {
+    Date.now = originalNow;
+  }
+});
+
+test('rooms saved before custom team names retain both original teams', async () => {
+  const { action, createRoom, snapshot } = await import('../src/server/game.rk');
+  const room = createRoom();
+  Reflect.deleteProperty(room, 'teamNames');
+  Reflect.deleteProperty(room, 'tiebreakTeams');
+  const host = { role: 'host', playerId: '' };
+  const now = Date.now();
+  expect(snapshot(room, host, now).teamNames).toEqual(['Мандарины', 'Снежки']);
+  for (let i = 0; i < 8; i++) action(room, host, { action: 'add-team' }, now, () => false);
+  expect(snapshot(room, host, now).teamNames).toHaveLength(10);
+  expect(() => action(room, host, { action: 'add-team' }, now, () => false)).toThrow('до десяти команд');
+  expect(snapshot(createRoom(), host, now).teamNames).toEqual(['Мандарины', 'Снежки']);
+});
+
 test('build uses the installed Rook 1.0.0', async () => {
   expect((await Bun.file('node_modules/rooklang/package.json').json()).version).toBe('1.0.0');
 });

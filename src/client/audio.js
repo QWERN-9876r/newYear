@@ -57,18 +57,14 @@ export function createPartyAudio() {
     source.start(start);
   }
 
-  function play(cue, points = 1, scoreKey = '', roundId = 0) {
+  function play(cue, points = 1) {
     if (!enabled() || !context) return;
     if (context.state !== 'running') {
       const expires = performance.now() + 750;
       context.resume().then(() => {
-        if (context.state === 'running' && performance.now() < expires) play(cue, points, scoreKey, roundId);
+        if (context.state === 'running' && performance.now() < expires) play(cue, points);
       }).catch(() => {});
       return;
-    }
-    if (scoreKey) {
-      if (Number(localStorage.getItem(scoreKey)) >= roundId) return;
-      localStorage.setItem(scoreKey, String(roundId));
     }
     stopEffects();
     const bus = context.createGain();
@@ -84,10 +80,6 @@ export function createPartyAudio() {
     } else if (cue === 'storm') {
       wind(bus, start);
       bell(bus, 987.77, start + .92, .4, .037);
-    } else if (cue === 'sleigh') {
-      bell(bus, 1244.51, start + .05, .28, .031);
-      bell(bus, 1479.98, start + .22, .32, .025);
-      bell(bus, 1108.73, start + .37, .34, .018);
     } else {
       bell(bus, 293.66, start, .20, .066);
     }

@@ -26,6 +26,7 @@ export store GuestInbox() {
   public state message = ''
   public state opening = false
   public state loading = false
+  public state deleting = false
   public state answers GuestAnswer[] = []
   public state photos { [string]: GuestPhoto } = {}
   public derived opened = session != ''
@@ -40,6 +41,7 @@ export store GuestInbox() {
     session = ''
     guestLink = ''
     loading = false
+    deleting = false
     clearAnswers()
   }
 
@@ -65,7 +67,7 @@ export store GuestInbox() {
   }
 
   public async func refresh() {
-    if loading || !opened { return }
+    if loading || deleting || !opened { return }
     const token = session
     const headers = { authorization: `Bearer ${token}` }
     loading = true
@@ -99,6 +101,31 @@ export store GuestInbox() {
       if session != token { return }
       if failure instanceof Error && failure.cause == 401 { lock() }
       message = failure instanceof Error ? failure.message : 'Не удалось загрузить ответы.'
+    }
+  }
+
+  public async func remove(id string) string {
+    if !opened || loading || deleting { return 'Подождите и повторите удаление.' }
+    const token = session
+    deleting = true
+    defer { if session == token { deleting = false } }
+    try {
+      await intakeRequest(`/solutions/${id}`, { method: 'DELETE', headers: { authorization: `Bearer ${token}` } })
+      if session != token { return '' }
+      const photo = photos[id]
+      if photo != null { URL.revokeObjectURL(photo.url) }
+      delete photos[id]
+      answers = answers.filter(answer => answer.id != id)
+      message = 'Анкета удалена.'
+      return ''
+    } catch failure {
+      if session != token { return '' }
+      const error = failure instanceof Error ? failure.message : 'Не удалось удалить анкету.'
+      if failure instanceof Error && failure.cause == 401 {
+        lock()
+        message = error
+      }
+      return error
     }
   }
 

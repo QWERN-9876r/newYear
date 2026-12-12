@@ -175,7 +175,7 @@ export async func handle(request Request) Response {
   if origin != '' {
     result.headers.set('access-control-allow-origin', origin)
     result.headers.set('vary', 'Origin')
-    result.headers.set('access-control-allow-methods', 'GET, POST, OPTIONS')
+    result.headers.set('access-control-allow-methods', 'GET, POST, DELETE, OPTIONS')
     result.headers.set('access-control-allow-headers', 'Authorization, Content-Type')
     result.headers.set('access-control-max-age', '600')
   }

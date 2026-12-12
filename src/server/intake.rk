@@ -39,15 +39,25 @@ export func createIntake(db any, signature func(Uint8Array, string) bool) func(R
   const sessions Map<string, number> = new Map()
 
   db.run('CREATE TABLE IF NOT EXISTS guest_submissions (id TEXT PRIMARY KEY, created INTEGER NOT NULL, payload TEXT NOT NULL, mime TEXT NOT NULL, photo BLOB NOT NULL)')
+  db.run('CREATE TABLE IF NOT EXISTS guest_deleted_submissions (id TEXT PRIMARY KEY)')
   db.run('CREATE TABLE IF NOT EXISTS guest_pin_lock (slot INTEGER PRIMARY KEY, failures INTEGER NOT NULL, expires INTEGER NOT NULL)')
   const getLock = db.query('SELECT failures, expires FROM guest_pin_lock WHERE slot = 1')
   const saveLock = db.query('INSERT OR REPLACE INTO guest_pin_lock (slot, failures, expires) VALUES (1, ?, ?)')
   const clearLock = db.query('DELETE FROM guest_pin_lock WHERE slot = 1')
-  const find = db.query('SELECT id FROM guest_submissions WHERE id = ?')
+  const find = db.query('SELECT id FROM guest_submissions WHERE id = ?1 UNION ALL SELECT id FROM guest_deleted_submissions WHERE id = ?1')
   const count = db.query('SELECT COUNT(*) AS count FROM guest_submissions')
-  const insert = db.query('INSERT INTO guest_submissions (id, created, payload, mime, photo) VALUES (?, ?, ?, ?, ?)')
+  const insert = db.query(`INSERT INTO guest_submissions (id, created, payload, mime, photo)
+    SELECT ?1, ?2, ?3, ?4, ?5 WHERE NOT EXISTS (SELECT 1 FROM guest_deleted_submissions WHERE id = ?1)
+    ON CONFLICT(id) DO NOTHING`)
   const list = db.query('SELECT id, created, payload FROM guest_submissions ORDER BY created DESC, id DESC')
   const photoById = db.query('SELECT mime, photo FROM guest_submissions WHERE id = ?')
+  const rememberDeletion = db.query('INSERT OR IGNORE INTO guest_deleted_submissions (id) SELECT id FROM guest_submissions WHERE id = ?')
+  const deleteSubmission = db.query('DELETE FROM guest_submissions WHERE id = ?')
+  const deleteAnswer = db.transaction((id string) => {
+    // Keep only the ID so a delayed retry cannot bring back the deleted letter.
+    rememberDeletion.run(id)
+    deleteSubmission.run(id)
+  })
 
   async func submit(request Request) Response {
     const token = bearer(request)
@@ -85,8 +95,8 @@ export func createIntake(db any, signature func(Uint8Array, string) bool) func(R
     if !signature(bytes, photo.type) { return problem('Файл фотографии повреждён.', 400) }
     if find.get(id) != null { return reply({ ok: true }, 200, {}) }
     if count.get().count >= 60 { return problem('Приём ответов завершён. Свяжитесь с ведущим.', 409) }
-    insert.run(id, Date.now(), JSON.stringify(answers), photo.type, bytes)
-    return reply({ ok: true }, 201, {})
+    const saved = insert.run(id, Date.now(), JSON.stringify(answers), photo.type, bytes)
+    return reply({ ok: true }, saved.changes > 0 ? 201 : 200, {})
   }
 
   async func login(request Request) Response {
@@ -134,6 +144,11 @@ export func createIntake(db any, signature func(Uint8Array, string) bool) func(R
           return { id: row.id, created: row.created, ...fields }
         })
         return reply({ answers }, 200, {})
+      }
+      const answer = path.match(/^\/api\/solutions\/([a-f0-9]{36})$/)
+      if answer != null && request.method == 'DELETE' {
+        deleteAnswer(answer[1])
+        return reply({ ok: true }, 200, {})
       }
       const match = path.match(/^\/api\/solutions\/photos\/([a-f0-9]{36})$/)
       if match != null && request.method == 'GET' {

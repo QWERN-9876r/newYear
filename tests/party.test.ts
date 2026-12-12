@@ -251,7 +251,7 @@ test('rooms saved before custom team names retain both original teams', async ()
   expect(snapshot(createRoom(), host, now).teamNames).toEqual(['Мандарины', 'Снежки']);
 });
 
-test('guest letters and photos require an invitation to send and a PIN session to read', async () => {
+test('guest letters require an invitation to send and a PIN session to read or delete', async () => {
   const endpoint = 'http://localhost:8080/api';
   const send = (path: string, method = 'GET', token = '', body?: BodyInit) => handle(new Request(endpoint + path, {
     method,
@@ -290,8 +290,35 @@ test('guest letters and photos require an invitation to send and a PIN session t
   const photo = await send(`/solutions/photos/${id}`, 'GET', token);
   expect([photo.status, photo.headers.get('content-type'), photo.headers.get('cache-control')]).toEqual([200, 'image/jpeg', 'no-store']);
   expect((await photo.arrayBuffer()).byteLength).toBeGreaterThan(20);
+
+  const otherId = '2d'.repeat(18);
+  fields.set('id', otherId);
+  expect((await send('/answers', 'POST', invite, fields)).status).toBe(201);
+  const remove = (access: string) => send(`/solutions/${id}`, 'DELETE', access);
+  expect((await remove('')).status).toBe(401);
+  expect((await remove(invite)).status).toBe(401);
+  expect((await send('/solutions/not-an-id', 'DELETE', token)).status).toBe(404);
+  expect((await send(`/solutions/photos/${id}`, 'GET', token)).status).toBe(200);
+
+  const origin = 'https://qwern-9876r.github.io';
+  const preflight = await handle(new Request(`${endpoint}/solutions/${id}`, { method: 'OPTIONS', headers: {
+    origin, 'access-control-request-method': 'DELETE', 'access-control-request-headers': 'authorization',
+  } }));
+  expect(preflight.status).toBe(204);
+  expect(preflight.headers.get('access-control-allow-origin')).toBe(origin);
+  expect(preflight.headers.get('access-control-allow-methods')).toContain('DELETE');
+
+  expect((await remove(token)).status).toBe(200);
+  expect((await remove(token)).status).toBe(200);
+  expect((await send(`/solutions/photos/${id}`, 'GET', token)).status).toBe(404);
+  fields.set('id', id);
+  expect((await send('/answers', 'POST', invite, fields)).status).toBe(200);
+  const remaining = await (await send('/solutions', 'GET', token)).json();
+  expect(remaining.answers.map((answer: { id: string }) => answer.id)).toEqual([otherId]);
+  expect((await send(`/solutions/photos/${otherId}`, 'GET', token)).status).toBe(200);
   expect((await send('/solutions/logout', 'POST', token)).status).toBe(200);
-  expect((await send(`/solutions/photos/${id}`, 'GET', token)).status).toBe(401);
+  expect((await send(`/solutions/photos/${otherId}`, 'GET', token)).status).toBe(401);
+  expect((await send(`/solutions/${otherId}`, 'DELETE', token)).status).toBe(401);
 });
 
 test('repeated incorrect PINs are rate limited even when followed by a correct PIN', async () => {

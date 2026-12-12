@@ -2,7 +2,7 @@ import { GuestAnswer, GuestPhoto } from './inbox.rk'
 
 const dateFormat = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'medium', timeStyle: 'short' })
 
-export comp AnswerCard(answer GuestAnswer, photo ?GuestPhoto) {
+export comp AnswerCard(answer GuestAnswer, photo ?GuestPhoto, requestRemoval func(GuestAnswer), busy bool) {
   const date = new Date(answer.created)
   return <article class="intake-card solution-card">
     <header class="solution-header">
@@ -23,5 +23,8 @@ export comp AnswerCard(answer GuestAnswer, photo ?GuestPhoto) {
       </dl>
     </section>
     <section><h3>Песня</h3><p data-answer="song">{answer.artist != '' ? `${answer.song} · ${answer.artist}` : answer.song}</p></section>
+    <footer class="solution-actions">
+      <button type="button" class="secondary solution-remove" aria-label={`Удалить анкету ${answer.name}`} aria-haspopup="dialog" disabled={busy} onClick={requestRemoval(answer)}>Удалить анкету</button>
+    </footer>
   </article>
 }

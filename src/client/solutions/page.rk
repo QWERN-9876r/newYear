@@ -1,5 +1,5 @@
 import { LetterPage, LetterStatus } from '../intake-ui.rk'
-import { GuestInbox } from './inbox.rk'
+import { GuestAnswer, GuestInbox } from './inbox.rk'
 import { AnswerCard } from './answer-card.rk'
 
 comp PinForm(inbox GuestInbox) {
@@ -20,28 +20,70 @@ comp PinForm(inbox GuestInbox) {
 
 comp InboxView(inbox GuestInbox) {
   ref title
+  ref confirmation
+  state selected ?GuestAnswer = null
+  state removalError = ''
   mount { title.focus() }
+
+  func requestRemoval(answer GuestAnswer) {
+    selected = answer
+    removalError = ''
+    confirmation.showModal()
+  }
+
+  func preventCancel(event Event) {
+    if inbox.deleting { event.preventDefault() }
+  }
+
+  async func confirmRemoval() {
+    const answer = selected
+    if answer == null || inbox.deleting { return }
+    removalError = ''
+    const error = await inbox.remove(answer.id)
+    if !inbox.opened { return }
+    if error != '' {
+      removalError = error
+      return
+    }
+    confirmation.close()
+    title.focus()
+  }
+
   return <section aria-label="Ответы гостей">
     <div class="intake-toolbar">
       <h2 tabindex={-1} ref={title}>Ответы гостей ({inbox.answers.length})</h2>
       <button type="button" class="secondary" onClick={inbox.copyInvitation()}>Скопировать ссылку для гостей</button>
-      <button type="button" class="secondary" disabled={inbox.loading} onClick={inbox.refresh()}>Обновить</button>
+      <button type="button" class="secondary" disabled={inbox.loading || inbox.deleting} onClick={inbox.refresh()}>Обновить</button>
       <button type="button" class="secondary" onClick={inbox.close()}>Закрыть ответы</button>
     </div>
+    <LetterStatus text={inbox.message} />
     {if inbox.answers.length == 0 && !inbox.loading { <p class="intake-card">Пока нет ответов.</p> }}
     <div class="intake-list">
       {for answer in inbox.answers with key answer.id {
-        <AnswerCard answer={answer} photo={inbox.photos[answer.id] ?? null} />
+        <AnswerCard answer={answer} photo={inbox.photos[answer.id] ?? null} requestRemoval={requestRemoval} busy={inbox.loading || inbox.deleting} />
       }}
     </div>
+    <dialog class="solution-dialog" ref={confirmation} aria-labelledby="remove-answer-title" aria-describedby="remove-answer-description" onCancel={preventCancel}>
+      <h2 id="remove-answer-title">Удалить анкету?</h2>
+      <p id="remove-answer-description">Анкета «{selected?.name ?? ''}» и её фотография будут удалены без возможности восстановления.</p>
+      <LetterStatus text={inbox.deleting ? 'Удаляем анкету…' : removalError} />
+      <div class="solution-dialog-actions">
+        <button type="button" class="secondary" autofocus disabled={inbox.deleting} onClick={confirmation.close()}>Отмена</button>
+        <button type="button" class="primary" disabled={inbox.deleting} onClick={confirmRemoval()}>Удалить анкету</button>
+      </div>
+    </dialog>
   </section>
 }
 
 comp SolutionsPage() {
   const inbox = GuestInbox()
   return <LetterPage title="Письма гостей">
-    {if inbox.opened { <InboxView inbox={inbox} /> } else { <PinForm inbox={inbox} /> }}
-    <LetterStatus text={inbox.message} />
+    {if inbox.opened {
+      <InboxView inbox={inbox} />
+    } else {
+      <PinForm inbox={inbox} />
+      <LetterStatus text={inbox.message} />
+    }}
   </LetterPage>
 }
 

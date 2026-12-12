@@ -94,6 +94,7 @@ fieldset { min-width: 0; margin: .55rem 0; border: 1px solid var(--line); border
 legend { font-weight: 750; }
 .judge label { display: flex; min-height: 44px; align-items: center; }
 dialog { max-width: min(95vw,750px); max-height: 90svh; border: 1px solid var(--line); border-radius: 12px; background: var(--white); }
+#test-players { width: min(460px, 95vw); padding: 1rem; }
 dialog::backdrop { background: #06332699; }
 dialog fieldset { display: grid; gap: .5rem; }
 dialog summary { margin: .75rem 0; padding: .4rem; font-weight: 750; cursor: pointer; }

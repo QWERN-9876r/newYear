@@ -142,8 +142,33 @@ export func hostView(state any, joinLink string, screenLink string, effects bool
   const tools = `<div class="controls"><a class="secondary" href="${esc(screenLink)}" target="_blank" rel="noopener">Экран для ТВ</a><button type="button" class="secondary" data-click="effects" aria-pressed="${effects}">Эффекты ${effects ? 'вкл.' : 'выкл.'}</button><button type="button" class="secondary" data-click="sound-test" ${!effects || state.phase == 'listening' ? 'disabled' : ''}>Проверить звук</button></div>`
   const title = '<h1>Пульт ведущего</h1>'
   if state.phase == 'lobby' {
-    const roster = state.players.map(p => `<li><span><strong>${esc(p.name)}</strong> · ${p.ready ? 'факт есть' : 'ждём факт'}</span><select data-team-member="${esc(p.id)}" aria-label="Команда для ${esc(p.name)}"><option value="0" ${p.team == 0 ? 'selected' : ''}>Мандарины</option><option value="1" ${p.team == 1 ? 'selected' : ''}>Снежки</option></select><button type="button" class="secondary" data-captain="${esc(p.id)}" ${state.captains[p.team] == p.id ? 'disabled' : ''}>${state.captains[p.team] == p.id ? 'Капитан' : 'Сделать капитаном'}</button></li>`).join('')
-    return `<div class="host-shell">${title}${tools}<div class="lobby-grid"><section class="panel join-panel"><h2>Вход в комнату</h2><img class="qr" src="${makeQR(joinLink)}" alt="QR для игроков"><button type="button" class="secondary" data-click="copy">Скопировать приглашение</button></section><section class="panel"><h2>${state.players.length} из 10 игроков</h2><p>Семейных фактов: ${state.factCount}</p><ul class="roster">${roster}</ul><div class="controls"><button type="button" class="secondary" data-click="settings">Настроить треки и фото</button><button type="button" class="primary" data-click="advance" ${state.factCount < 2 ? 'disabled' : ''}>Начать угадайку</button></div></section></div></div>`
+    const roster = state.players.map(p => {
+      const captain = state.captains[p.team] == p.id
+      const fact = p.ready ? 'факт есть' : p.test ? 'без факта' : 'ждём факт'
+      const remove = p.test
+        ? `<button type="button" class="secondary" data-click="remove-test-player" value="${esc(p.id)}" aria-label="Убрать ${esc(p.name)}">Убрать</button>` : ''
+      return `<li>
+        <span><strong>${esc(p.name)}</strong>${p.test ? ' · тестовый' : ''} · ${fact}</span>
+        <select data-team-member="${esc(p.id)}" aria-label="Команда для ${esc(p.name)}">
+          <option value="0" ${p.team == 0 ? 'selected' : ''}>Мандарины</option>
+          <option value="1" ${p.team == 1 ? 'selected' : ''}>Снежки</option>
+        </select>
+        <button type="button" class="secondary" data-captain="${esc(p.id)}" ${captain ? 'disabled' : ''}>${captain ? 'Капитан' : 'Сделать капитаном'}</button>
+        ${remove}
+      </li>`
+    }).join('')
+    return `<div class="host-shell">${title}${tools}<div class="lobby-grid">
+      <section class="panel join-panel"><h2>Вход в комнату</h2><img class="qr" src="${makeQR(joinLink)}" alt="QR для игроков"><button type="button" class="secondary" data-click="copy">Скопировать приглашение</button></section>
+      <section class="panel">
+        <h2>${state.players.length} из 10 игроков</h2><p>Семейных фактов: ${state.factCount}</p>
+        <ul class="roster">${roster}</ul>
+        <div class="controls">
+          <button type="button" class="secondary" data-click="test-players" aria-haspopup="dialog">Тестовые игроки</button>
+          <button type="button" class="secondary" data-click="settings">Настроить треки и фото</button>
+          <button type="button" class="primary" data-click="advance" ${state.factCount < 2 ? 'disabled' : ''}>Начать угадайку</button>
+        </div>
+      </section>
+    </div></div>`
   }
   if state.phase == 'finished' { return `<div class="host-shell">${title}${tools}${allResults(state)}<div class="action-row"><button type="button" class="primary" data-click="new-room">Новая комната</button></div></div>` }
   const phase = state.phase
@@ -159,5 +184,5 @@ export func hostView(state any, joinLink string, screenLink string, effects bool
 export func editorView(draft any, trackFiles any, photoFiles any) string {
   const tracks = draft.tracks.map((track, i) => `<fieldset><legend>Трек ${i + 1}</legend><label>Название<input name="track-title-${i}" maxlength="100" value="${esc(track.title)}" required></label><label>Исполнитель<input name="track-artist-${i}" maxlength="100" value="${esc(track.artist)}" required></label><label>Отрывок с Макбука<input type="file" accept="audio/*" data-track-file="${i}"><small>${esc(trackFiles.get(i)?.name ?? 'Есть демонстрационная мелодия')}</small></label></fieldset>`).join('')
   const photos = draft.photos.map((photo, i) => `<fieldset><legend>Кадр ${i + 1}</legend><label>Фото<input type="file" accept="image/jpeg,image/png,image/webp" data-photo-file="${i}"><small>${esc(photoFiles.get(i)?.name ?? (photo.media ? 'Фото загружено' : 'Есть демонстрационный кадр'))}</small></label><label>Вопрос<input name="photo-question-${i}" maxlength="180" value="${esc(photo.question)}" required></label>${photo.options.map((option, j) => `<label>Вариант ${j + 1}<input name="photo-option-${i}-${j}" maxlength="120" value="${esc(option)}" required></label>`).join('')}<label>Правильный вариант<select name="photo-answer-${i}">${[0, 1, 2].map(n => `<option value="${n}" ${photo.answer == n ? 'selected' : ''}>${n + 1}</option>`).join('')}</select></label><label>Продолжение истории<textarea name="photo-story-${i}" maxlength="800" required>${esc(photo.story)}</textarea></label></fieldset>`).join('')
-  return `<form data-form="settings"><header class="control-row"><h2 id="settings-title">Настройка игр</h2><button type="button" class="secondary" data-click="close-settings">Закрыть</button></header><p>Отрывки звучат с этого Макбука. Фото загружаются в комнату.</p><p data-editor-status role="status" hidden></p><details open><summary>Треки · ${draft.tracks.length} из 12</summary>${tracks}<div class="controls"><button type="button" class="secondary" data-click="add-track" ${draft.tracks.length >= 12 ? 'disabled' : ''}>Добавить трек</button><button type="button" class="secondary" data-click="remove-track" ${draft.tracks.length <= 1 ? 'disabled' : ''}>Убрать последний</button></div></details><details><summary>Фотоистории · ${draft.photos.length} из 5</summary>${photos}<div class="controls"><button type="button" class="secondary" data-click="add-photo" ${draft.photos.length >= 5 ? 'disabled' : ''}>Добавить историю</button><button type="button" class="secondary" data-click="remove-photo" ${draft.photos.length <= 1 ? 'disabled' : ''}>Убрать последнюю</button></div></details><button class="primary">Сохранить настройки</button></form>`
+  return `<form data-form="settings"><header class="control-row"><h2 id="settings-title">Настройка игр</h2><button type="button" class="secondary" data-click="close-settings">Закрыть</button></header><p>Отрывки звучат с этого Макбука. Фото загружаются в комнату.</p><p data-dialog-status role="status" hidden></p><details open><summary>Треки · ${draft.tracks.length} из 12</summary>${tracks}<div class="controls"><button type="button" class="secondary" data-click="add-track" ${draft.tracks.length >= 12 ? 'disabled' : ''}>Добавить трек</button><button type="button" class="secondary" data-click="remove-track" ${draft.tracks.length <= 1 ? 'disabled' : ''}>Убрать последний</button></div></details><details><summary>Фотоистории · ${draft.photos.length} из 5</summary>${photos}<div class="controls"><button type="button" class="secondary" data-click="add-photo" ${draft.photos.length >= 5 ? 'disabled' : ''}>Добавить историю</button><button type="button" class="secondary" data-click="remove-photo" ${draft.photos.length <= 1 ? 'disabled' : ''}>Убрать последнюю</button></div></details><button class="primary">Сохранить настройки</button></form>`
 }

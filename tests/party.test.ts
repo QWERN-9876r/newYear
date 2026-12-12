@@ -4,21 +4,21 @@ Bun.env.PARTY_DB = ':memory:';
 Bun.env.PARTY_HOST_KEY = '';
 const { handle } = await import('../src/server/api.rk');
 
+async function request(path: string, method = 'GET', token = '', data?: object, expected = 200) {
+  const response = await handle(new Request(`http://localhost:8080/api${path}`, {
+    method,
+    headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+    body: data === undefined ? undefined : JSON.stringify(data),
+  }));
+  const result = await response.json();
+  expect([response.status, result.error]).toEqual([expected, expected >= 400 ? expect.any(String) : undefined]);
+  return result;
+}
+
 test('one room plays all three games, including a music tiebreak', async () => {
   const originalNow = Date.now;
   let now = originalNow();
   Date.now = () => now;
-
-  async function request(path: string, method = 'GET', token = '', data?: object, expected = 200) {
-    const response = await handle(new Request(`http://localhost:8080/api${path}`, {
-      method,
-      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-      body: data === undefined ? undefined : JSON.stringify(data),
-    }));
-    const result = await response.json();
-    expect([response.status, result.error]).toEqual([expected, expected >= 400 ? expect.any(String) : undefined]);
-    return result;
-  }
 
   try {
     const host = await request('/rooms', 'POST', '', {}, 201);
@@ -116,6 +116,47 @@ test('one room plays all three games, including a music tiebreak', async () => {
   } finally {
     Date.now = originalNow;
   }
+});
+
+test('only the lobby host can manage test players within the room limit', async () => {
+  const host = await request('/rooms', 'POST', '', {}, 201);
+  const base = `/rooms/${host.room}`;
+  const lobby = await request(`${base}/state`, 'GET', host.token);
+  const guest = await request(`${base}/join`, 'POST', '', { name: 'Вера', invite: lobby.connect.invite }, 201);
+  const act = (token: string, data: object, status = 200) => request(`${base}/action`, 'POST', token, data, status);
+  const add = { action: 'add-test-player', name: 'Тестовый игрок', fact: 'Испёк торт' };
+
+  await act(lobby.connect.screenToken, add, 400);
+  await act(guest.token, add, 400);
+  await act(host.token, { ...add, fact: 'а'.repeat(241) }, 400);
+  const added = await act(host.token, add);
+  const [real, testPlayer] = added.players;
+  expect(real).toMatchObject({ name: 'Вера', test: false });
+  expect(testPlayer).toMatchObject({ name: add.name, ready: true, test: true });
+  expect(added.factCount).toBe(1);
+  expect(added.captains[1]).toBe(testPlayer.id);
+  expect((await request(`${base}/state`, 'GET', lobby.connect.screenToken)).players).toHaveLength(2);
+
+  await act(host.token, { ...add, name: add.name.toUpperCase() }, 400);
+  const remove = { action: 'remove-test-player', playerId: testPlayer.id };
+  await act(guest.token, remove, 400);
+  await act(host.token, { ...remove, playerId: real.id }, 400);
+  const removed = await act(host.token, remove);
+  expect(removed.players).toHaveLength(1);
+  expect(removed.factCount).toBe(0);
+  expect(removed.captains[1]).toBe('');
+
+  let full = removed;
+  for (let i = 1; i <= 9; i++) {
+    full = await act(host.token, { action: add.action, name: `Участник ${i}`, fact: i <= 2 ? `История ${i}` : undefined });
+  }
+  expect(full.players).toHaveLength(10);
+  expect(full.factCount).toBe(2);
+  await act(host.token, add, 400);
+  const started = await act(host.token, { action: 'advance', phase: 'lobby', roundId: 0 });
+  expect(started.phase).toBe('ready');
+  await act(host.token, add, 400);
+  await act(host.token, { ...remove, playerId: full.players[1].id }, 400);
 });
 
 test('build uses the installed Rook 1.0.0', async () => {

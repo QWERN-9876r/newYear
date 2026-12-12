@@ -10,6 +10,7 @@ const index = new URL('./', location.href)
 const view = document.getElementById('view') as HTMLElement
 const status = document.getElementById('status') as HTMLElement
 const dialog = document.getElementById('settings') as HTMLDialogElement
+const testDialog = document.getElementById('test-players') as HTMLDialogElement
 const curtain = document.getElementById('transition') as HTMLElement
 const award = document.getElementById('award') as HTMLElement
 const reduced = matchMedia('(prefers-reduced-motion: reduce)')
@@ -65,8 +66,8 @@ document.documentElement.dataset.role = role
 if role == 'tv' { mountDistantSleigh(reduced) }
 
 func message(text string, timeoutMs number) {
-  const inline = dialog.querySelector<HTMLElement>('[data-editor-status]')
-  if dialog.open && inline != null {
+  const inline = document.querySelector<HTMLElement>('dialog[open] [data-dialog-status]')
+  if inline != null {
     inline.textContent = text
     inline.hidden = text == ''
     return
@@ -171,6 +172,7 @@ snowReady.then(module => {
 reduced.addEventListener('change', mountSnow)
 
 func render(force bool) {
+  if testDialog.open && state?.phase != 'lobby' { testDialog.close() }
   if state == null {
     view.innerHTML = home(api, role == 'player', role == 'tv')
     return
@@ -334,6 +336,13 @@ async func submit(form HTMLFormElement) {
   case 'join':
     remember(await post(`/rooms/${room}/join`, { invite, name: String(fields.get('name') ?? '') }))
     await refresh()
+  case 'add-test-player':
+    await send({ action: 'add-test-player', name: String(fields.get('name') ?? ''), fact: String(fields.get('fact') ?? '') })
+    form.reset()
+    if testDialog.open {
+      message('Тестовый игрок добавлен.', 0)
+      form.querySelector<HTMLInputElement>('[name="name"]')?.focus()
+    }
   case 'fact': await send({ action: 'fact', fact: String(fields.get('fact') ?? '') })
   case 'music': await send({ action: 'answer', roundId: state.roundId, title: String(fields.get('title') ?? ''), artist: String(fields.get('artist') ?? '') })
   case 'settings':
@@ -412,6 +421,12 @@ async func click(button HTMLElement) {
     draft = structuredClone(state.settings)
     paintEditor('track')
     dialog.showModal()
+  case 'test-players':
+    testDialog.showModal()
+    message('', 0)
+    testDialog.querySelector<HTMLInputElement>('[name="name"]')?.focus()
+  case 'close-test-players': testDialog.close()
+  case 'remove-test-player': await send({ action: 'remove-test-player', playerId: (button as HTMLButtonElement).value })
   case 'close-settings': dialog.close()
   case 'add-track': collectEditor(); draft.tracks.push({ title: '', artist: '' }); paintEditor('track')
   case 'remove-track': collectEditor(); trackFiles.delete(draft.tracks.length - 1); draft.tracks.pop(); paintEditor('track')
@@ -450,6 +465,9 @@ document.addEventListener('submit', event => {
   if form.dataset.form == null { return }
   event.preventDefault()
   run(() => submit(form))
+})
+testDialog.addEventListener('close', () => {
+  view.querySelector<HTMLElement>('[data-click="test-players"]')?.focus()
 })
 document.addEventListener('change', event => {
   const element = event.target as HTMLInputElement

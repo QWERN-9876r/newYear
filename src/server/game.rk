@@ -3,7 +3,7 @@ import { randomBytes, randomInt } from 'node:crypto'
 export const gameNames = ['Кто из наших?', 'Музыкальный батл', 'Что было дальше?']
 export const teamNames = ['Мандарины', 'Снежки']
 
-type Player { id, token, name, fact string; team, facts, photos number }
+type Player { id, token, name, fact string; team, facts, photos number; test bool }
 type Track { title, artist string }
 type Photo { question string; options string[]; answer number; story, media string }
 type Vote { option, title, artist string }
@@ -107,7 +107,7 @@ export func join(room Room, name any) Player {
     fail('Это имя уже занято. Добавьте, например, первую букву фамилии.')
   }
   const oranges = room.players.filter(player => player.team == 0).length
-  const player Player = { id: secret(), token: secret(), name: nickname, fact: '', team: oranges * 2 <= room.players.length ? 0 : 1, facts: 0, photos: 0 }
+  const player Player = { id: secret(), token: secret(), name: nickname, fact: '', team: oranges * 2 <= room.players.length ? 0 : 1, facts: 0, photos: 0, test: false }
   room.players.push(player)
   assignCaptains(room)
   return player
@@ -306,6 +306,16 @@ export func action(room Room, actor Actor, value any, now number, hasMedia func(
   }
   if actor.role != 'host' { fail('У этого экрана нет доступа к управлению.') }
   switch name {
+  case 'add-test-player':
+    const fact = clean(value.fact ?? '', 240, 'Семейный факт')
+    const member = join(room, value.name)
+    member.fact = fact
+    member.test = true
+  case 'remove-test-player':
+    const member = findPlayer(room, value.playerId)
+    if room.phase != 'lobby' || member?.test != true { fail('Удалить можно только тестового игрока до начала игры.') }
+    room.players = room.players.filter(player => player.id != value.playerId)
+    assignCaptains(room)
   case 'settings': settings(room, value, hasMedia)
   case 'team':
     const member = findPlayer(room, value.playerId)
@@ -356,7 +366,7 @@ export func snapshot(room Room, actor Actor, now number) any {
     game: room.game, phase: room.phase, round: room.round, roundId: room.roundId, count: roundCount(room),
     deadline: room.deadline, transition: room.transition, tiebreak: room.tiebreak,
     teamNames, teams: room.teams, captains: room.captains,
-    players: room.players.map(member => ({ id: member.id, name: member.name, team: member.team, facts: member.facts, photos: member.photos, ready: lobby && Boolean(member.fact) })),
+    players: room.players.map(member => ({ id: member.id, name: member.name, team: member.team, facts: member.facts, photos: member.photos, ready: lobby && Boolean(member.fact), test: host && member.test == true })),
     factCount: room.players.filter(member => Boolean(member.fact)).length,
     prompt: room.game == 0 ? fact?.fact ?? '' : photo?.question ?? '',
     options: photo?.options ?? [], media: photo?.media ?? '',

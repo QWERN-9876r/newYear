@@ -15,6 +15,18 @@
     <div id="transition" aria-hidden="true" hidden><canvas></canvas><strong></strong></div>
     <div id="award" aria-hidden="true" hidden><div class="award-rays"></div><div class="award-body"></div></div>
     <dialog id="settings" aria-labelledby="settings-title"></dialog>
+    <dialog id="test-players" aria-labelledby="test-players-title">
+      <form data-form="add-test-player">
+        <header class="control-row">
+          <h2 id="test-players-title">Тестовые игроки</h2>
+          <button type="button" class="secondary" data-click="close-test-players">Закрыть</button>
+        </header>
+        <label>Имя игрока<input name="name" maxlength="32" required></label>
+        <label>Факт для угадайки (необязательно)<textarea name="fact" maxlength="240"></textarea></label>
+        <p data-dialog-status role="status" hidden></p>
+        <button class="primary">Добавить игрока</button>
+      </form>
+    </dialog>
   </main>
   <script type="module" src="./app.rk"></script>
 </body>

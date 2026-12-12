@@ -26,6 +26,5 @@ const html = await readFile('dist/index.html', 'utf8');
 await Promise.all([
   writeFile('dist/index.html', html.replace('</head>', '<link rel="modulepreload" href="./snow-webgl.js"></head>')),
   writeFile('dist/.nojekyll', ''),
-  copyFile('src/client/assets/sleigh.webp', 'dist/sleigh.webp'),
   copyFile('src/client/assets/album.jpg', 'dist/album.jpg'),
 ]);

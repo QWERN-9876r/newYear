@@ -1,4 +1,5 @@
 import { createPartyAudio, readClips, writeClips } from './audio.js'
+import { mountDistantSleigh } from './distant-sleigh.rk'
 import { snowReady } from './snow-loader.js'
 import { editorView, esc, games, home, hostView, phoneView, tvView } from './views.rk'
 
@@ -61,6 +62,7 @@ try {
   }
 } catch { api = '' }
 document.documentElement.dataset.role = role
+if role == 'tv' { mountDistantSleigh(reduced) }
 
 func message(text string, timeoutMs number) {
   const inline = dialog.querySelector<HTMLElement>('[data-editor-status]')
@@ -203,12 +205,7 @@ func showAward(label string, rows any[], buzz bool) {
   content.innerHTML = `<p>${esc(label)}</p><section class="${rows.length > 1 ? 'pair' : ''}">${html}</section>`
   award.hidden = false
   if buzz { pulseTimer = window.setTimeout(() => navigator.vibrate?.([45, 55, 75]), 120) }
-  awardTimer = window.setTimeout(() => {
-    award.hidden = true
-    if role == 'tv' && state.game == 0 && state.phase == 'revealed' {
-      view.querySelector('.sleigh')?.classList.add('flying')
-    }
-  }, 2200)
+  awardTimer = window.setTimeout(() => { award.hidden = true }, 2200)
 }
 
 func revealEffects() {
@@ -227,8 +224,6 @@ func revealEffects() {
     }
   } else if role == 'tv' && winning.length > 0 {
     showAward(state.game == 1 ? 'Баллы за раунд' : 'За верный ответ', winning, false)
-  } else if role == 'tv' && state.game == 0 {
-    view.querySelector('.sleigh')?.classList.add('flying')
   } else if role == 'player' && state.reveal.own > 0 {
     showAward(state.game == 1 ? 'Баллы вашей команды' : 'Верно!', [{ points: state.reveal.own }], true)
   }

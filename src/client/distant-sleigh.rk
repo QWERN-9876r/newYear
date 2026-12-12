@@ -1,0 +1,168 @@
+const flightMs = 10000
+const intervalMs = 65000
+const shadow = '#071a22'
+
+func leg(context CanvasRenderingContext2D, x number, phase number, hind bool) {
+  const hip = Math.sin(phase) * .89 + (hind ? -.34 : .28)
+  const flex = Math.max(0, Math.cos(phase))
+  const shin = hip + flex * (hind ? .99 : -1.32)
+  const kneeX = x + Math.sin(hip) * 10
+  const kneeY = 4 + Math.cos(hip) * 10
+  const hoofX = kneeX + Math.sin(shin) * 11
+  const hoofY = kneeY + Math.cos(shin) * 11
+
+  context.beginPath()
+  context.moveTo(x, 4)
+  context.lineTo(kneeX, kneeY)
+  context.lineWidth = hind ? 3.8 : 3.1
+  context.stroke()
+  context.beginPath()
+  context.moveTo(kneeX, kneeY)
+  context.lineTo(hoofX, hoofY)
+  context.lineTo(hoofX + 2.5, hoofY + .5)
+  context.lineWidth = 1.65
+  context.stroke()
+}
+
+export func mountDistantSleigh(reduced MediaQueryList) {
+  const snow = document.getElementById('back-snow')
+  const canvas = document.createElement('canvas')
+  const context = canvas.getContext('2d')
+  if snow == null || context == null { return }
+  canvas.id = 'distant-sleigh'
+  canvas.setAttribute('aria-hidden', 'true')
+  canvas.hidden = true
+  snow.before(canvas)
+
+  const deer = new Path2D(`
+    M4 1 C5 -5 11 -7 18 -5 C24 -3 28 -4 33 -7 C37 -10 36 -15 41 -18
+    L39 -22 Q43 -22 45 -19 Q48 -21 52 -17 L57 -14 Q58 -11 54 -11 L48 -12
+    Q44 -9 43 -3 C42 3 39 7 33 8 C25 9 22 6 16 7 C11 8 7 9 5 5 L-2 2 Q-4 -1 -2 -1 Z`)
+  const antlers = new Path2D(`
+    M44 -18 Q41 -22 41 -26 Q37 -27 36 -32 M41 -26 Q44 -30 42 -35 M41 -24 Q36 -24 33 -28
+    M49 -18 Q47 -23 49 -28 L48 -33 M49 -28 Q53 -29 54 -33 M48 -25 Q54 -25 56 -29`)
+  const sled = new Path2D(`
+    M4 7 Q2 1 5 -1 Q9 -4 14 2 L21 8 Q40 17 64 10 Q74 8 78 1 Q81 2 80 6 Q78 15 62 18 Q43 22 18 18 Q9 16 4 7 Z
+    M18 16 L22 25 L26 25 L24 17 Z M58 16 L55 24 L60 23 L64 15 Z
+    M10 23 Q34 29 62 24 Q74 23 80 17 Q83 16 84 19 Q79 26 65 28 Q38 34 11 28 Q6 27 6 24 Q7 22 10 23 Z
+    M10 2 C7 -6 11 -16 19 -17 Q24 -18 27 -12 Q29 -10 31 -7 L32 9 Z`)
+  const driver = new Path2D(`
+    M34 10 Q33 1 39 -6 Q41 -10 45 -11 Q42 -13 43 -17 L39 -16
+    Q41 -21 46 -22 Q49 -25 55 -23 Q58 -21 60 -17 L56 -17 L57 -14 L60 -12 L56 -10
+    Q54 -6 50 -7 L53 -3 L65 -6 Q69 -7 69 -4 L67 -1 L54 2 L51 1 L51 7 L62 12 Z`)
+  const team = [
+    { x: 104, y: 1, scale: 1, phase: 0 },
+    { x: 186, y: -4, scale: .95, phase: 1.7 },
+    { x: 262, y: -9, scale: .89, phase: 3.2 },
+  ]
+
+  func drawReindeer(phase number) {
+    context.globalAlpha = .57
+    leg(context, 13, phase + 1.1, true)
+    leg(context, 36, phase + 3.25, false)
+    context.globalAlpha = 1
+    leg(context, 11, phase, true)
+    leg(context, 34, phase + 2.15, false)
+    context.fill(deer)
+    context.lineWidth = 1.35
+    context.stroke(antlers)
+  }
+
+  func drawTeam(stride number) {
+    context.fillStyle = shadow
+    context.strokeStyle = shadow
+    context.lineCap = 'round'
+    context.lineJoin = 'round'
+    context.save()
+    context.translate(0, 7 + Math.sin(stride * .42) * 1.5)
+    context.fill(sled)
+    context.fill(driver)
+    context.restore()
+
+    context.globalAlpha = .72
+    context.lineWidth = 1.15
+    context.beginPath()
+    context.moveTo(65, 3)
+    context.quadraticCurveTo(89, 11, 140, 0)
+    context.quadraticCurveTo(172, 6, 221, -5)
+    context.quadraticCurveTo(254, 0, 294, -10)
+    context.stroke()
+    context.globalAlpha = 1
+
+    for animal in team {
+      const step = stride + animal.phase
+      context.save()
+      context.translate(animal.x, animal.y - Math.sin(step) * 3)
+      context.rotate(Math.cos(step) * .075)
+      context.scale(animal.scale, animal.scale)
+      drawReindeer(step)
+      context.restore()
+    }
+  }
+
+  let timer = 0
+  let frame = 0
+  let started = 0
+
+  func paint(time number) {
+    const elapsed = Math.max(0, time - started)
+    if elapsed >= flightMs {
+      canvas.hidden = true
+      timer = window.setTimeout(startFlight, intervalMs)
+      return
+    }
+    const width = canvas.clientWidth
+    const height = canvas.clientHeight
+    const ratio = Math.min(window.devicePixelRatio, 2)
+    const pixelWidth = Math.round(width * ratio)
+    const pixelHeight = Math.round(height * ratio)
+    if canvas.width != pixelWidth || canvas.height != pixelHeight {
+      canvas.width = pixelWidth
+      canvas.height = pixelHeight
+    }
+    context.setTransform(ratio, 0, 0, ratio, 0, 0)
+    context.clearRect(0, 0, width, height)
+    const progress = elapsed / flightMs
+    const scale = Math.min(290, Math.max(126, width * .207)) / 320
+    const teamWidth = 320 * scale
+    const x = (width + teamWidth * 2) * progress - teamWidth
+    const y = height * (.66 - progress * .24 - Math.sin(progress * Math.PI) * .11)
+
+    context.save()
+    context.translate(x + teamWidth * .5, y)
+    context.scale(teamWidth * .95, Math.max(32, height * .38))
+    const haze = context.createRadialGradient(0, 0, 0, 0, 0, 1)
+    haze.addColorStop(0, 'rgba(177, 203, 210, .16)')
+    haze.addColorStop(.52, 'rgba(157, 189, 199, .085)')
+    haze.addColorStop(1, 'rgba(157, 189, 199, 0)')
+    context.globalAlpha = Math.min(1, progress * 10, (1 - progress) * 10)
+    context.fillStyle = haze
+    context.fillRect(-1, -1, 2, 2)
+    context.restore()
+
+    context.save()
+    context.translate(x, y)
+    context.rotate(-.05)
+    context.scale(scale, scale)
+    drawTeam(elapsed * .012)
+    context.restore()
+    frame = requestAnimationFrame(paint)
+  }
+
+  func startFlight() {
+    started = performance.now()
+    canvas.hidden = false
+    frame = requestAnimationFrame(paint)
+  }
+
+  func schedule() {
+    clearTimeout(timer)
+    cancelAnimationFrame(frame)
+    canvas.hidden = true
+    if !document.hidden && !reduced.matches { timer = window.setTimeout(startFlight, 8500) }
+  }
+
+  document.addEventListener('visibilitychange', schedule)
+  reduced.addEventListener('change', schedule)
+  schedule()
+}

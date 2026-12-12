@@ -1,3 +1,5 @@
+import { envelopeTiming } from './delivery-timing.rk'
+
 export const envelopeScene = `
 #ifdef GL_FRAGMENT_PRECISION_HIGH
 precision highp float;
@@ -8,7 +10,7 @@ uniform vec2 uSize;
 uniform float uTime;
 
 const float PI = 3.14159265;
-const float LAUNCH = 2.82;
+const float LAUNCH = ${envelopeTiming.launch};
 const float FLIGHT_DURATION = 1.53;
 const vec3 GOLD = vec3(0.84, 0.56, 0.26);
 const vec3 CREAM = vec3(0.99, 0.93, 0.75);
@@ -72,10 +74,10 @@ vec3 waxSeal(vec3 color, vec2 p, float stamp) {
 }
 
 vec3 packLetter(vec3 color, vec2 p, float time) {
-  float packing = smoothstep(0.65, 1.57, time);
+  float packing = smoothstep(${envelopeTiming.paper}, 1.57, time);
   float fold = smoothstep(1.60, 2.19, time);
   float stamp = smoothstep(2.19, 2.39, time);
-  float press = smoothstep(2.19, 2.25, time) * (1.0 - smoothstep(2.26, 2.44, time));
+  float press = smoothstep(2.19, ${envelopeTiming.seal}, time) * (1.0 - smoothstep(2.26, 2.44, time));
   p.y = (p.y - ENVELOPE_CENTER.y) * (1.0 + 0.12 * press) + ENVELOPE_CENTER.y;
   vec2 openTip = vec2(0.01 * sin(fold * PI), mix(0.60, -0.27, fold));
   float backFlap = triangle(p, vec2(-0.68, 0.16), vec2(0.68, 0.16), openTip);

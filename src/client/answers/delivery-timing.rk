@@ -1,0 +1,9 @@
+export interface DeliveryTiming {
+  duration number
+  paper number
+  seal number
+  launch number
+}
+
+export const envelopeTiming DeliveryTiming = { duration: 4.65, paper: .65, seal: 2.25, launch: 2.82 }
+export const fallbackTiming DeliveryTiming = { duration: 1.65, paper: .16, seal: .79, launch: 1.023 }

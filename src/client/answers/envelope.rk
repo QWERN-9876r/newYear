@@ -1,11 +1,10 @@
 import { envelopeScene } from './envelope-scene.rk'
+import { envelopeTiming } from './delivery-timing.rk'
 
 const vertex = `
 attribute vec2 aPoint;
 void main() { gl_Position = vec4(aPoint, 0.0, 1.0); }
 `
-
-const animationDuration = 4650
 
 func compile(gl WebGLRenderingContext, kind number, source string) ?WebGLShader {
   const shader = gl.createShader(kind)
@@ -17,7 +16,7 @@ func compile(gl WebGLRenderingContext, kind number, source string) ?WebGLShader 
   return null
 }
 
-export async func playEnvelope(canvas HTMLCanvasElement) bool {
+export async func playEnvelope(canvas HTMLCanvasElement, onStart func()) bool {
   const context = canvas.getContext('webgl', { alpha: false, antialias: false })
   if context == null { return false }
   const gl WebGLRenderingContext = context
@@ -51,9 +50,9 @@ export async func playEnvelope(canvas HTMLCanvasElement) bool {
   gl.vertexAttribPointer(point, 2, gl.FLOAT, false, 0, 0)
   const size = gl.getUniformLocation(program, 'uSize')
   const time = gl.getUniformLocation(program, 'uTime')
-  const start = performance.now()
   return await new Promise(resolve => {
     let frame = 0
+    let start = -1
     func finish(rendered bool) {
       clearTimeout(limit)
       cancelAnimationFrame(frame)
@@ -61,11 +60,12 @@ export async func playEnvelope(canvas HTMLCanvasElement) bool {
       gl.deleteProgram(program)
       resolve(rendered)
     }
-    const limit = window.setTimeout(() => finish(true), animationDuration + 150)
+    const limit = window.setTimeout(() => finish(true), envelopeTiming.duration * 1000 + 150)
     func draw(now number) {
       if gl.isContextLost() { finish(false); return }
+      if start < 0 { start = now; onStart() }
       const progress = Math.max(0, (now - start) / 1000)
-      if progress >= animationDuration / 1000 { finish(true); return }
+      if progress >= envelopeTiming.duration { finish(true); return }
       const ratio = Math.min(window.devicePixelRatio, 1.5, 1440 / Math.max(canvas.clientWidth, canvas.clientHeight, 1))
       const width = Math.max(1, Math.round(canvas.clientWidth * ratio))
       const height = Math.max(1, Math.round(canvas.clientHeight * ratio))

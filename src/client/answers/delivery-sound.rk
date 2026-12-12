@@ -1,0 +1,148 @@
+import { DeliveryTiming } from './delivery-timing.rk'
+
+export interface DeliverySound {
+  unlock func()
+  play func(DeliveryTiming)
+  stop func()
+}
+
+interface SoundShape {
+  start number
+  duration number
+  attack number
+  level number
+}
+
+func contour(context AudioContext, target AudioNode, shape SoundShape) GainNode {
+  const gain = context.createGain()
+  gain.gain.setValueAtTime(.0001, shape.start)
+  gain.gain.exponentialRampToValueAtTime(shape.level, shape.start + shape.attack)
+  gain.gain.exponentialRampToValueAtTime(.0001, shape.start + shape.duration)
+  gain.connect(target)
+  return gain
+}
+
+func noiseTexture(context AudioContext) AudioBuffer {
+  const buffer = context.createBuffer(1, context.sampleRate, context.sampleRate)
+  const samples = buffer.getChannelData(0)
+  for let i = 0; i < samples.length; i++ { samples[i] = Math.random() * 2 - 1 }
+  return buffer
+}
+
+func filteredNoise(context AudioContext, buffer AudioBuffer, filter BiquadFilterNode, target AudioNode, shape SoundShape, offset number) AudioBufferSourceNode {
+  const source = context.createBufferSource()
+  source.buffer = buffer
+  source.connect(filter)
+  filter.connect(contour(context, target, shape))
+  source.start(shape.start, offset, shape.duration)
+  return source
+}
+
+func paper(context AudioContext, buffer AudioBuffer, target AudioNode, start number, pace number) AudioScheduledSourceNode[] {
+  const folds = [
+    { delay: .00, duration: .14, frequency: 1850, level: .16 },
+    { delay: .08, duration: .18, frequency: 2900, level: .13 },
+    { delay: .19, duration: .17, frequency: 1540, level: .19 },
+    { delay: .33, duration: .21, frequency: 2410, level: .16 },
+    { delay: .50, duration: .22, frequency: 1320, level: .16 },
+    { delay: .65, duration: .15, frequency: 3200, level: .09 },
+  ]
+  const sources AudioScheduledSourceNode[] = []
+  for fold in folds {
+    const time = start + fold.delay * pace
+    const duration = fold.duration * pace
+    const filter = context.createBiquadFilter()
+    filter.type = 'bandpass'
+    filter.Q.value = .72
+    filter.frequency.setValueAtTime(fold.frequency, time)
+    filter.frequency.exponentialRampToValueAtTime(fold.frequency * .69, time + duration)
+    sources.push(filteredNoise(context, buffer, filter, target, {
+      start: time, duration, attack: .017 * pace, level: fold.level,
+    }, fold.delay * .83))
+  }
+  return sources
+}
+
+func seal(context AudioContext, buffer AudioBuffer, target AudioNode, start number) AudioScheduledSourceNode[] {
+  const paperSnap = context.createBiquadFilter()
+  paperSnap.type = 'bandpass'
+  paperSnap.frequency.value = 1850
+  paperSnap.Q.value = .45
+  const snap = filteredNoise(context, buffer, paperSnap, target, {
+    start, duration: .088, attack: .003, level: .27,
+  }, .31)
+  const tap = context.createOscillator()
+  tap.frequency.setValueAtTime(190, start)
+  tap.frequency.exponentialRampToValueAtTime(82, start + .063)
+  tap.connect(contour(context, target, { start, duration: .082, attack: .004, level: .074 }))
+  tap.start(start)
+  tap.stop(start + .09)
+  return [snap, tap]
+}
+
+func flight(context AudioContext, buffer AudioBuffer, target AudioNode, start number) AudioScheduledSourceNode[] {
+  const gust = context.createBiquadFilter()
+  gust.type = 'bandpass'
+  gust.Q.value = .61
+  gust.frequency.setValueAtTime(720, start)
+  gust.frequency.exponentialRampToValueAtTime(2480, start + .19)
+  gust.frequency.exponentialRampToValueAtTime(1040, start + .54)
+  const air = filteredNoise(context, buffer, gust, target, { start, duration: .55, attack: .13, level: .17 }, .12)
+
+  const whistle = context.createOscillator()
+  const note = start + .055
+  whistle.frequency.setValueAtTime(705, note)
+  whistle.frequency.exponentialRampToValueAtTime(1540, note + .135)
+  whistle.frequency.exponentialRampToValueAtTime(1080, note + .405)
+  whistle.connect(contour(context, target, { start: note, duration: .43, attack: .105, level: .049 }))
+  whistle.start(note)
+  whistle.stop(note + .44)
+  return [air, whistle]
+}
+
+export func createDeliverySound() DeliverySound {
+  let context ?AudioContext = null
+  let texture ?AudioBuffer = null
+  let output ?GainNode = null
+  let sources AudioScheduledSourceNode[] = []
+
+  func unlock() {
+    const browser any = globalThis
+    const Context = browser.AudioContext ?? browser.webkitAudioContext
+    if Context == null { return }
+    try {
+      const live AudioContext = context ?? new Context()
+      context = live
+      if live.state != 'running' { live.resume().catch(() => {}) }
+      texture ??= noiseTexture(live)
+    } catch { /* Audio availability should never block a letter. */ }
+  }
+
+  func stop() {
+    output?.disconnect()
+    output = null
+    for source in sources { try { source.stop() } catch {} }
+    sources = []
+  }
+
+  func play(timing DeliveryTiming) {
+    stop()
+    const live = context
+    const noise = texture
+    if live == null || noise == null || live.state != 'running' || document.hidden { return }
+    try {
+      const bus = live.createGain()
+      output = bus
+      bus.gain.value = .83
+      bus.connect(live.destination)
+      const latency = Math.min(.12, live.baseLatency + (live.outputLatency ?? 0))
+      const start = live.currentTime - latency
+      const paperPace = Math.min(1, (timing.seal - timing.paper - .04) / .80)
+      sources.push(...paper(live, noise, bus, start + timing.paper, paperPace))
+      sources.push(...seal(live, noise, bus, start + timing.seal))
+      sources.push(...flight(live, noise, bus, start + timing.launch))
+    } catch { stop() }
+  }
+
+  return { unlock, play, stop }
+}

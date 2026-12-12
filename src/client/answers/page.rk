@@ -2,10 +2,11 @@ import { LetterPage, LetterSection, LetterStatus } from '../intake-ui.rk'
 import { GuestLetter } from './letter.rk'
 import { PhotoField } from './photo.rk'
 import { EnvelopeDelivery, LetterReceipt } from './delivery.rk'
+import { createDeliverySound, DeliverySound } from './delivery-sound.rk'
 
-comp LetterForm(letter GuestLetter) {
+comp LetterForm(letter GuestLetter, sound DeliverySound) {
   ref form
-  return <form id="guest-form" class="intake-form" ref={form} onSubmit={event.preventDefault(); letter.send(new FormData(form))}>
+  return <form id="guest-form" class="intake-form" ref={form} onSubmit={event.preventDefault(); sound.unlock(); letter.send(new FormData(form))}>
     <label class="intake-sender">От кого<input name="name" autocomplete="name" maxlength={32} placeholder="Твоё имя" required /></label>
     <LetterSection id="fact-heading" title="Кто из наших?" description="Напиши забавный факт или короткую историю о себе. Подойдёт случай из уходящего года, новогодний конфуз или что-то из детства. Лучше выбрать то, что мало кто за столом знает. Ведущий прочитает историю без имени.">
       <label>Твоя история<textarea name="fact" maxlength={480} rows={4} placeholder="Пары предложений хватит" required /></label>
@@ -30,13 +31,14 @@ comp LetterForm(letter GuestLetter) {
 
 comp AnswersPage(invite string) {
   const letter = GuestLetter(invite)
+  const sound = createDeliverySound()
   return <LetterPage title="Письмо к празднику" description="Поделись историей, снимком и песней для нашего новогоднего вечера.">
     {if letter.stage == 'delivering' {
-      <EnvelopeDelivery finish={letter.finish} />
+      <EnvelopeDelivery finish={letter.finish} sound={sound} />
     } else if letter.stage == 'sent' {
       <LetterReceipt />
     } else {
-      <LetterForm letter={letter} />
+      <LetterForm letter={letter} sound={sound} />
     }}
   </LetterPage>
 }

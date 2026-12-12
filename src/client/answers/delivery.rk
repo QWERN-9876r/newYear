@@ -1,25 +1,35 @@
 import { playEnvelope } from './envelope.rk'
+import { DeliverySound } from './delivery-sound.rk'
+import { envelopeTiming, fallbackTiming } from './delivery-timing.rk'
 
-export comp EnvelopeDelivery(finish func()) {
+export comp EnvelopeDelivery(finish func(), sound DeliverySound) {
   ref canvas
   state fallback = false
 
   async func send() {
     if !matchMedia('(prefers-reduced-motion: reduce)').matches {
-      const rendered = await playEnvelope(canvas).catch(() => false)
+      const rendered = await playEnvelope(canvas, () => { sound.play(envelopeTiming) }).catch(() => false)
       if !rendered {
+        sound.stop()
         fallback = true
-        await new Promise(resolve => { window.setTimeout(resolve, 1650) })
+        await new Promise(resolve => { window.setTimeout(resolve, fallbackTiming.duration * 1000 + 80) })
       }
     }
     finish()
   }
 
-  mount { send() }
+  func silenceWhenHidden() { if document.hidden { sound.stop() } }
+
+  mount {
+    document.addEventListener('visibilitychange', silenceWhenHidden)
+    defer document.removeEventListener('visibilitychange', silenceWhenHidden)
+    defer sound.stop()
+    send()
+  }
 
   return <div id="delivery" class="delivery" aria-hidden="true" data-fallback={fallback ? '' : null}>
     <canvas id="delivery-canvas" ref={canvas} hidden={fallback} />
-    <div class="delivery-fallback" aria-hidden="true" />
+    <div class="delivery-fallback" aria-hidden="true" onAnimationStart={sound.play(fallbackTiming)} />
     <p>Письмо в пути</p>
   </div>
 }

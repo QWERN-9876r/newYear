@@ -1,0 +1,27 @@
+import { GuestAnswer, GuestPhoto } from './inbox.rk'
+
+const dateFormat = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'medium', timeStyle: 'short' })
+
+export comp AnswerCard(answer GuestAnswer, photo ?GuestPhoto) {
+  const date = new Date(answer.created)
+  return <article class="intake-card solution-card">
+    <header class="solution-header">
+      <h2>{answer.name}</h2>
+      <time datetime={date.toISOString()}>{dateFormat.format(date)}</time>
+    </header>
+    <section><h3>Факт или история</h3><p data-answer="fact">{answer.fact}</p></section>
+    <section>
+      <h3>Что было дальше?</h3>
+      {if photo != null {
+        <img class="solution-photo" src={photo.url} alt="Фотография гостя" />
+        <a class="secondary solution-download" href={photo.url} download={`фото-${answer.name}.${photo.extension}`}>Скачать фото</a>
+      }}
+      <dl>
+        <dt>Кто на фото</dt><dd data-answer="people">{answer.people}</dd>
+        <dt>Что происходило</dt><dd data-answer="scene">{answer.scene}</dd>
+        <dt>Чем закончилось</dt><dd data-answer="ending">{answer.ending}</dd>
+      </dl>
+    </section>
+    <section><h3>Песня</h3><p data-answer="song">{answer.artist != '' ? `${answer.song} · ${answer.artist}` : answer.song}</p></section>
+  </article>
+}

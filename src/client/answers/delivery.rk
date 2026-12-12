@@ -1,0 +1,35 @@
+import { playEnvelope } from './envelope.rk'
+
+export comp EnvelopeDelivery(finish func()) {
+  ref canvas
+  state fallback = false
+
+  async func send() {
+    if !matchMedia('(prefers-reduced-motion: reduce)').matches {
+      const rendered = await playEnvelope(canvas).catch(() => false)
+      if !rendered {
+        fallback = true
+        await new Promise(resolve => { window.setTimeout(resolve, 1650) })
+      }
+    }
+    finish()
+  }
+
+  mount { send() }
+
+  return <div id="delivery" class="delivery" aria-hidden="true" data-fallback={fallback ? '' : null}>
+    <canvas id="delivery-canvas" ref={canvas} hidden={fallback} />
+    <div class="delivery-fallback" aria-hidden="true" />
+    <p>Письмо в пути</p>
+  </div>
+}
+
+export comp LetterReceipt() {
+  ref title
+  mount { title.focus() }
+  return <section class="intake-card intake-receipt">
+    <div class="intake-seal" aria-hidden="true">✓</div>
+    <h2 tabindex={-1} ref={title}>Письмо отправлено</h2>
+    <p>Ответы сохранены у ведущего. До встречи за новогодним столом!</p>
+  </section>
+}

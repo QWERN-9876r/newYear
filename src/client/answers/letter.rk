@@ -1,0 +1,31 @@
+import { intakeRequest } from '../intake-api.rk'
+import { preparePhoto } from './photo.rk'
+
+type Stage 'editing' | 'sending' | 'delivering' | 'sent'
+
+export store GuestLetter(invite string) {
+  const invited = /^[a-f0-9]{36}$/.test(invite)
+  const id = Array.from(crypto.getRandomValues(new Uint8Array(18)), byte => byte.toString(16).padStart(2, '0')).join('')
+  public state stage Stage = 'editing'
+  public state message = invited ? '' : 'Для отправки откройте ссылку из приглашения ведущего.'
+  public derived canSend = invited && stage == 'editing'
+
+  public async func send(fields FormData) {
+    const file = fields.get('photo')
+    if !canSend || !(file instanceof File) || file.size == 0 { return }
+    stage = 'sending'
+    message = 'Готовим фото к отправке…'
+    try {
+      fields.set('id', id)
+      fields.set('photo', await preparePhoto(file), 'photo.jpg')
+      message = 'Отправляем письмо…'
+      await intakeRequest('/answers', { method: 'POST', headers: { authorization: `Bearer ${invite}` }, body: fields })
+      stage = 'delivering'
+    } catch failure {
+      message = failure instanceof Error ? failure.message : 'Не удалось отправить письмо. Попробуйте ещё раз.'
+      stage = 'editing'
+    }
+  }
+
+  public func finish() { stage = 'sent' }
+}

@@ -1,0 +1,44 @@
+export comp PhotoField() {
+  state preview = ''
+
+  func clearPreview() {
+    if preview != '' { URL.revokeObjectURL(preview) }
+    preview = ''
+  }
+
+  func choose(input HTMLInputElement) {
+    clearPreview()
+    const file = input.files?.[0]
+    if file != null { preview = URL.createObjectURL(file) }
+  }
+
+  mount { defer clearPreview() }
+
+  return <>
+    <label class="intake-file">Фотография<input name="photo" type="file" accept="image/*" required onChange={choose(event.currentTarget as HTMLInputElement)} /></label>
+    {if preview != '' { <img class="intake-preview" src={preview} alt="Выбранная фотография" onError={clearPreview()} /> }}
+  </>
+}
+
+export async func preparePhoto(file File) Blob {
+  if file.size > 30 * 1024 * 1024 { throw new Error('Выберите фото размером до 30 МБ.') }
+  const image = new Image()
+  const url = URL.createObjectURL(file)
+  defer URL.revokeObjectURL(url)
+  try {
+    image.src = url
+    await image.decode()
+    const scale = Math.min(1, 1800 / Math.max(image.naturalWidth, image.naturalHeight))
+    const surface = document.createElement('canvas')
+    surface.width = Math.max(1, Math.round(image.naturalWidth * scale))
+    surface.height = Math.max(1, Math.round(image.naturalHeight * scale))
+    const context = surface.getContext('2d')
+    if context == null { throw new Error('Изображение недоступно.') }
+    context.fillStyle = '#ffffff'
+    context.fillRect(0, 0, surface.width, surface.height)
+    context.drawImage(image, 0, 0, surface.width, surface.height)
+    return await new Promise((resolve, reject) => {
+      surface.toBlob(blob => { if blob == null { reject(new Error('Фото недоступно.')) } else { resolve(blob) } }, 'image/jpeg', .88)
+    })
+  } catch { throw new Error('Браузер не смог открыть фото. Попробуйте JPEG, PNG или WebP.') }
+}

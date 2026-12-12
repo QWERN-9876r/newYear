@@ -1,0 +1,22 @@
+export comp LetterPage(title string, description string = '', children Content) {
+  return <main class="intake-shell">
+    <header class="intake-hero">
+      <p class="intake-brand">Ёлка в эфире</p>
+      <h1>{title}</h1>
+      {if description != '' { <p>{description}</p> }}
+    </header>
+    {children}
+  </main>
+}
+
+export comp LetterSection(id string, title string, description string, children Content) {
+  return <section class="intake-card" aria-labelledby={id}>
+    <h2 id={id}>{title}</h2>
+    <p>{description}</p>
+    {children}
+  </section>
+}
+
+export comp LetterStatus(text string) {
+  return <p class="intake-status" role="status" hidden={text == ''}>{text}</p>
+}

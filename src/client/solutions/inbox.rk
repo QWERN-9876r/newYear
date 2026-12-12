@@ -1,0 +1,119 @@
+import { intakeRequest } from '../intake-api.rk'
+
+export interface GuestAnswer {
+  id string
+  created number
+  name string
+  fact string
+  people string
+  scene string
+  ending string
+  song string
+  artist string
+}
+
+export interface GuestPhoto {
+  url string
+  extension string
+}
+
+interface Access { token string; invite string }
+interface AnswerList { answers GuestAnswer[] }
+
+export store GuestInbox() {
+  state session = ''
+  state guestLink = ''
+  public state message = ''
+  public state opening = false
+  public state loading = false
+  public state answers GuestAnswer[] = []
+  public state photos { [string]: GuestPhoto } = {}
+  public derived opened = session != ''
+
+  func clearAnswers() {
+    Object.values(photos).forEach(photo => URL.revokeObjectURL(photo.url))
+    photos = {}
+    answers = []
+  }
+
+  func lock() {
+    session = ''
+    guestLink = ''
+    loading = false
+    clearAnswers()
+  }
+
+  public async func unlock(pin string) {
+    if opening { return }
+    opening = true
+    defer { opening = false }
+    message = 'Проверяем PIN…'
+    try {
+      const response = await intakeRequest('/solutions/login', {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ pin }),
+      })
+      const access, invalid = decode<Access>(await response.text())
+      if invalid != null { throw new Error('Сервер вернул неполные данные для входа.') }
+      const link = new URL('../answers/', location.href)
+      link.hash = new URLSearchParams({ invite: access.invite }).toString()
+      guestLink = link.href
+      session = access.token
+      await refresh()
+    } catch failure {
+      message = failure instanceof Error ? failure.message : 'Не удалось открыть ответы.'
+    }
+  }
+
+  public async func refresh() {
+    if loading || !opened { return }
+    const token = session
+    const headers = { authorization: `Bearer ${token}` }
+    loading = true
+    defer { if session == token { loading = false } }
+    message = 'Загружаем ответы…'
+    try {
+      const response = await intakeRequest('/solutions', { headers })
+      const result, invalid = decode<AnswerList>(await response.text())
+      if session != token { return }
+      if invalid != null { throw new Error('Не удалось прочитать список ответов.') }
+      clearAnswers()
+      answers = result.answers
+      message = ''
+      let failed = false
+      // Fetch photos one at a time so the same home server can still serve the game.
+      for answer in result.answers {
+        if session != token { return }
+        try {
+          const response = await intakeRequest(`/solutions/photos/${answer.id}`, { headers })
+          const blob = await response.blob()
+          if session != token { return }
+          const extension = blob.type == 'image/png' ? 'png' : blob.type == 'image/webp' ? 'webp' : 'jpg'
+          photos[answer.id] = { url: URL.createObjectURL(blob), extension }
+        } catch failure {
+          if failure instanceof Error && failure.cause == 401 { throw failure }
+          failed = true
+        }
+      }
+      if failed && session == token { message = 'Некоторые фото не загрузились. Нажмите «Обновить», чтобы попробовать снова.' }
+    } catch failure {
+      if session != token { return }
+      if failure instanceof Error && failure.cause == 401 { lock() }
+      message = failure instanceof Error ? failure.message : 'Не удалось загрузить ответы.'
+    }
+  }
+
+  public async func copyInvitation() {
+    if guestLink == '' { return }
+    try {
+      await navigator.clipboard.writeText(guestLink)
+      message = 'Ссылка скопирована.'
+    } catch { window.prompt('Скопируйте ссылку для гостей', guestLink) }
+  }
+
+  public func close() {
+    const token = session
+    lock()
+    message = ''
+    intakeRequest('/solutions/logout', { method: 'POST', headers: { authorization: `Bearer ${token}` } }).catch(() => {})
+  }
+}

@@ -11,51 +11,7 @@
   <link rel="stylesheet" href="../intake.css">
 </head>
 <body class="intake-page">
-  <main class="intake-shell">
-    <header class="intake-hero">
-      <p class="intake-brand">Ёлка в эфире</p>
-      <h1>Письмо к празднику</h1>
-      <p>Поделись историей, снимком и песней для нашего новогоднего вечера.</p>
-    </header>
-    <form id="guest-form" class="intake-form">
-      <label class="intake-sender">От кого<input name="name" autocomplete="name" maxlength="32" placeholder="Твоё имя" required></label>
-      <section class="intake-card" aria-labelledby="fact-heading">
-        <h2 id="fact-heading">Кто из наших?</h2>
-        <p>Напиши забавный факт или короткую историю о себе. Подойдёт случай из уходящего года, новогодний конфуз или что-то из детства. Лучше выбрать то, что мало кто за столом знает. Ведущий прочитает историю без имени.</p>
-        <label>Твоя история<textarea name="fact" maxlength="480" rows="4" placeholder="Пары предложений хватит" required></textarea></label>
-      </section>
-      <section class="intake-card" aria-labelledby="photo-heading">
-        <h2 id="photo-heading">Что было дальше?</h2>
-        <p>Выбери семейное или личное фото, после которого произошло что-то смешное или неожиданное. Кадр покажем на ТВ, а гости попробуют угадать продолжение.</p>
-        <label class="intake-file">Фотография<input id="guest-photo" name="photo" type="file" accept="image/*" required></label>
-        <img id="photo-preview" class="intake-preview" alt="Выбранная фотография" hidden>
-        <label>Кто на фото?<input name="people" maxlength="160" required></label>
-        <label>Что происходило в этот момент?<textarea name="scene" maxlength="480" rows="2" required></textarea></label>
-        <label>Чем всё закончилось?<textarea name="ending" maxlength="800" rows="3" required></textarea></label>
-      </section>
-      <section class="intake-card" aria-labelledby="song-heading">
-        <h2 id="song-heading">Песня с первых нот</h2>
-        <p>Предложи песню, которую легко угадаешь с первых нот. Здорово, если её узнают и другие гости.</p>
-        <label>Название песни<input name="song" maxlength="120" required></label>
-        <label>Исполнитель (если помнишь)<input name="artist" maxlength="120"></label>
-      </section>
-      <footer class="intake-send">
-        <p class="intake-privacy">Ответы увидит ведущий.</p>
-        <p id="guest-status" class="intake-status" role="status" hidden></p>
-        <button id="guest-submit" class="primary" type="submit">Отправить письмо</button>
-      </footer>
-    </form>
-    <section id="guest-receipt" class="intake-card intake-receipt" hidden>
-      <div class="intake-seal" aria-hidden="true">✓</div>
-      <h2 tabindex="-1">Письмо отправлено</h2>
-      <p>Ответы сохранены у ведущего. До встречи за новогодним столом!</p>
-    </section>
-  </main>
-  <div id="delivery" class="delivery" aria-hidden="true" hidden>
-    <canvas id="delivery-canvas"></canvas>
-    <div class="delivery-fallback" aria-hidden="true"></div>
-    <p>Письмо в пути</p>
-  </div>
+  <div id="intake-root"></div>
   <script type="module" src="./page.rk"></script>
 </body>
 </html>

@@ -11,44 +11,7 @@
   <link rel="stylesheet" href="../intake.css">
 </head>
 <body class="intake-page">
-  <main class="intake-shell">
-    <header class="intake-hero">
-      <p class="intake-brand">Ёлка в эфире</p>
-      <h1>Письма гостей</h1>
-    </header>
-    <form id="solutions-login" class="intake-card intake-pin">
-      <label>PIN ведущего<input name="pin" type="password" inputmode="numeric" autocomplete="off" pattern="[0-9]{4}" maxlength="4" required></label>
-      <button class="primary" type="submit">Открыть ответы</button>
-    </form>
-    <p id="solutions-status" class="intake-status" role="status" hidden></p>
-    <section id="solutions-inbox" hidden aria-label="Ответы гостей">
-      <div class="intake-toolbar">
-        <h2 id="solutions-count" tabindex="-1">Ответы гостей</h2>
-        <button id="solutions-invite" type="button" class="secondary">Скопировать ссылку для гостей</button>
-        <button id="solutions-refresh" type="button" class="secondary">Обновить</button>
-        <button id="solutions-logout" type="button" class="secondary">Закрыть ответы</button>
-      </div>
-      <p id="solutions-empty" class="intake-card" hidden>Пока нет ответов.</p>
-      <div id="solutions-list" class="intake-list"></div>
-    </section>
-    <template id="solution-card">
-      <article class="intake-card solution-card">
-        <header class="solution-header"><h2 data-answer="name"></h2><time></time></header>
-        <section><h3>Факт или история</h3><p data-answer="fact"></p></section>
-        <section>
-          <h3>Что было дальше?</h3>
-          <img class="solution-photo" alt="Фотография гостя" hidden>
-          <a class="secondary solution-download" hidden>Скачать фото</a>
-          <dl>
-            <dt>Кто на фото</dt><dd data-answer="people"></dd>
-            <dt>Что происходило</dt><dd data-answer="scene"></dd>
-            <dt>Чем закончилось</dt><dd data-answer="ending"></dd>
-          </dl>
-        </section>
-        <section><h3>Песня</h3><p data-answer="song"></p></section>
-      </article>
-    </template>
-  </main>
+  <div id="intake-root"></div>
   <script type="module" src="./page.rk"></script>
 </body>
 </html>

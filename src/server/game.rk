@@ -1,0 +1,370 @@
+import { randomBytes, randomInt } from 'node:crypto'
+
+export const gameNames = ['Кто из наших?', 'Музыкальный батл', 'Что было дальше?']
+export const teamNames = ['Мандарины', 'Снежки']
+
+type Player { id, token, name, fact string; team, facts, photos number }
+type Track { title, artist string }
+type Photo { question string; options string[]; answer number; story, media string }
+type Vote { option, title, artist string }
+type Mark { title, artist bool }
+type Reveal { heading, detail string; correctCount, total number; points any }
+type Transition { id, from, to, start, change, end number }
+export type Actor { role, playerId string }
+
+export type Room {
+  id, hostToken, screenToken, invite string
+  version, updated, game, round, roundId, deadline number
+  phase string
+  transition ?Transition
+  players Player[]
+  facts string[]
+  tracks Track[]
+  photos Photo[]
+  captains string[]
+  teams number[]
+  answers { [string]: Vote }
+  marks { [string]: Mark }
+  reveal ?Reveal
+  tiebreak bool
+}
+
+export func secret() string {
+  return randomBytes(18).toString('base64url')
+}
+
+const demoTracks Track[] = [
+  { title: 'Снег на проводах', artist: 'Полночный трамвай' },
+  { title: 'Окна в декабре', artist: 'Северный двор' },
+  { title: 'Письмо под ёлкой', artist: 'Золотые огни' },
+  { title: 'Одиннадцать пятьдесят', artist: 'Квартет на кухне' },
+  { title: 'Первый сугроб', artist: 'Тёплый север' },
+  { title: 'Последний автобус', artist: 'Городские птицы' },
+  { title: 'Варежки', artist: 'Мятный чай' },
+  { title: 'Площадь в снегу', artist: 'Тихий оркестр' },
+  { title: 'Домой к полуночи', artist: 'Гирлянда' },
+  { title: 'Свет в окне', artist: 'Вечерний звон' },
+  { title: 'Бумажная звезда', artist: 'Хор соседей' },
+  { title: 'После курантов', artist: 'Новый ветер' },
+]
+
+const demoPhoto Photo = {
+  question: 'Что случилось, когда дедушка поднял звезду?',
+  options: ['Звезда зажглась у него в руках', 'Погас свет, и все зажгли фонарики', 'Ёлку пришлось передвинуть'],
+  answer: 1,
+  story: 'Гирлянда погасла вместе со светом. Мы подсветили ёлку фонариками, пока дедушка ставил звезду.',
+  media: '',
+}
+
+export func createRoom() Room {
+  return {
+    id: randomBytes(4).toString('hex'), hostToken: secret(), screenToken: secret(), invite: secret(),
+    version: 1, updated: Date.now(), phase: 'lobby', game: -1, round: 0, roundId: 0, deadline: 0,
+    transition: null, players: [], facts: [], tracks: demoTracks.map(track => ({ ...track })), photos: [{ ...demoPhoto }],
+    captains: ['', ''], teams: [0, 0], answers: {}, marks: {}, reveal: null, tiebreak: false,
+  }
+}
+
+func fail(message string) {
+  throw new Error(message)
+}
+
+func clean(value any, limit number, field string) string {
+  if typeof value != 'string' || value.length > limit {
+    fail(`Проверьте поле «${field}» (до ${limit} символов).`)
+  }
+  return value.trim()
+}
+
+func findPlayer(room Room, id string) ?Player {
+  return room.players.find(player => player.id == id) ?? null
+}
+
+export func authenticate(room Room, token string) ?Actor {
+  if token == '' { return null }
+  if token == room.hostToken { return { role: 'host', playerId: '' } }
+  if token == room.screenToken { return { role: 'tv', playerId: '' } }
+  const player = room.players.find(player => player.token == token)
+  if player == null { return null }
+  return { role: 'player', playerId: player.id }
+}
+
+func assignCaptains(room Room) {
+  for let team = 0; team < 2; team++ {
+    const captain = findPlayer(room, room.captains[team])
+    if captain == null || captain.team != team {
+      room.captains[team] = room.players.find(player => player.team == team)?.id ?? ''
+    }
+  }
+}
+
+export func join(room Room, name any) Player {
+  if room.phase != 'lobby' { fail('Игра уже началась. Откройте её с телефона, с которого подключались.') }
+  if room.players.length >= 10 { fail('В комнате уже десять игроков.') }
+  const nickname = clean(name, 32, 'Имя')
+  if nickname == '' { fail('Введите имя.') }
+  if room.players.some(player => player.name.toLowerCase() == nickname.toLowerCase()) {
+    fail('Это имя уже занято. Добавьте, например, первую букву фамилии.')
+  }
+  const oranges = room.players.filter(player => player.team == 0).length
+  const player Player = { id: secret(), token: secret(), name: nickname, fact: '', team: oranges * 2 <= room.players.length ? 0 : 1, facts: 0, photos: 0 }
+  room.players.push(player)
+  assignCaptains(room)
+  return player
+}
+
+func resetRound(room Room) {
+  room.roundId++
+  room.phase = 'ready'
+  room.deadline = 0
+  room.answers = {}
+  room.marks = {}
+  room.reveal = null
+}
+
+func enterGame(room Room, game number, now number) {
+  const previous = room.game
+  room.game = game
+  room.round = 0
+  room.tiebreak = false
+  resetRound(room)
+  const start = now + 1300
+  room.transition = { id: room.roundId, from: previous, to: game, start, change: start + 960, end: start + 2400 }
+}
+
+export func tick(room Room, now number) bool {
+  let changed = false
+  if room.phase == 'listening' && room.deadline <= now {
+    room.phase = 'open'
+    room.deadline += 25000
+    changed = true
+  }
+  if room.phase == 'open' && room.deadline <= now {
+    room.phase = 'closed'
+    room.deadline = 0
+    changed = true
+  }
+  return changed
+}
+
+func roundCount(room Room) number {
+  switch room.game {
+  case 0: return Math.min(room.facts.length, 8)
+  case 1: return room.tracks.length
+  case 2: return room.photos.length
+  default: return 0
+  }
+}
+
+func recordReveal(room Room) {
+  const points any = {}
+  const total = Object.keys(room.answers).length
+  let correctCount = 0
+  let heading = ''
+  let detail = ''
+  if room.game == 0 {
+    const author = findPlayer(room, room.facts[room.round])
+    if author == null { fail('История временно недоступна.') }
+    if author != null {
+      heading = author.name
+      detail = author.fact
+      for player in room.players {
+        if player.id != author.id && room.answers[player.id]?.option == author.id {
+          player.facts++
+          points[player.id] = 1
+          correctCount++
+        }
+      }
+    }
+  } else if room.game == 1 {
+    const track = room.tracks[room.round]
+    heading = room.tiebreak ? 'Мелодия ведущего' : track.title
+    detail = room.tiebreak ? '' : track.artist
+    for let team = 0; team < 2; team++ {
+      const key = String(team)
+      const mark = room.marks[key]
+      const earned = mark == null ? 0 : Number(mark.title) + Number(mark.artist && !room.tiebreak)
+      if earned > 0 {
+        correctCount++
+        room.teams[team] += earned
+        points[key] = earned
+      }
+    }
+  } else {
+    const photo = room.photos[room.round]
+    heading = photo.options[photo.answer]
+    detail = photo.story
+    for player in room.players {
+      if room.answers[player.id]?.option == String(photo.answer) {
+        player.photos++
+        points[player.id] = 1
+        correctCount++
+      }
+    }
+  }
+  room.reveal = { heading, detail, points, total, correctCount }
+  room.phase = 'revealed'
+}
+
+func advance(room Room, now number) {
+  if room.transition != null && now < room.transition.end { fail('Дождитесь окончания перехода.') }
+  switch room.phase {
+  case 'lobby':
+    room.facts = room.players.filter(player => Boolean(player.fact)).map(player => player.id)
+    if room.facts.length < 2 { fail('Для угадайки нужно хотя бы два семейных факта.') }
+    for let index = room.facts.length - 1; index > 0; index-- {
+      const other = randomInt(index + 1)
+      const entry = room.facts[index]
+      room.facts[index] = room.facts[other]
+      room.facts[other] = entry
+    }
+    enterGame(room, 0, now)
+  case 'ready':
+    if room.game == 1 && !room.tiebreak {
+      room.phase = 'listening'
+      room.deadline = now + 6000
+    } else {
+      room.phase = 'open'
+      room.deadline = now + (room.game == 1 ? 25000 : 20000)
+    }
+  case 'open':
+    room.phase = 'closed'
+    room.deadline = 0
+  case 'closed':
+    recordReveal(room)
+  case 'revealed':
+    if room.round + 1 < roundCount(room) && !room.tiebreak {
+      room.round++
+      resetRound(room)
+    } else {
+      room.phase = 'gameOver'
+    }
+  case 'gameOver':
+    if room.game < 2 { enterGame(room, room.game + 1, now) } else { room.phase = 'finished' }
+  default:
+    fail('Сейчас переход недоступен.')
+  }
+}
+
+func settings(room Room, value any, hasMedia func(string) bool) {
+  if room.phase != 'lobby' { fail('Настройки доступны до начала вечера.') }
+  if !Array.isArray(value.tracks) || value.tracks.length < 1 || value.tracks.length > 12 ||
+      !Array.isArray(value.photos) || value.photos.length < 1 || value.photos.length > 5 {
+    fail('Добавьте от 1 до 12 треков и от 1 до 5 фотоисторий.')
+  }
+  const tracks Track[] = []
+  const photos Photo[] = []
+  for item in value.tracks {
+    if item == null || typeof item != 'object' { fail('Неверные данные трека.') }
+    const title = clean(item.title, 100, 'Название')
+    const artist = clean(item.artist, 100, 'Исполнитель')
+    if title == '' || artist == '' { fail('У каждой песни нужны название и исполнитель.') }
+    tracks.push({ title, artist })
+  }
+  for item in value.photos {
+    if item == null || typeof item != 'object' || !Array.isArray(item.options) || item.options.length != 3 ||
+        !Number.isInteger(item.answer) || item.answer < 0 || item.answer > 2 { fail('У каждой фотографии нужны три варианта и верный ответ.') }
+    const options string[] = []
+    for option in item.options { options.push(clean(option, 120, 'Вариант')) }
+    const question = clean(item.question, 180, 'Вопрос')
+    const story = clean(item.story, 800, 'Продолжение истории')
+    const media = clean(item.media ?? '', 40, 'Фотография')
+    if question == '' || story == '' || options.some(option => option == '') { fail('Заполните вопрос, варианты и продолжение.') }
+    if media != '' && !hasMedia(media) { fail('Сначала загрузите фотографию в эту комнату.') }
+    photos.push({ question, options, story, media, answer: item.answer })
+  }
+  room.tracks = tracks
+  room.photos = photos
+}
+
+export func action(room Room, actor Actor, value any, now number, hasMedia func(string) bool) {
+  if value == null || typeof value != 'object' { fail('Не удалось разобрать команду.') }
+  const name = value.action
+  const player = findPlayer(room, actor.playerId)
+  if actor.role == 'player' && player != null {
+    if name == 'fact' && room.phase == 'lobby' {
+      player.fact = clean(value.fact, 240, 'Семейный факт')
+      return
+    }
+    if name != 'answer' || value.roundId != room.roundId { fail('Этот раунд уже сменился.') }
+    if room.game == 1 && room.captains[player.team] != player.id { fail('Ответ отправляет капитан команды.') }
+    const key = room.game == 1 ? String(player.team) : player.id
+    if room.answers[key] != null { return }
+    if room.phase != 'open' || room.deadline <= now { fail('Приём ответов закрыт.') }
+    if room.game == 1 {
+      const title = clean(value.title, 100, 'Название')
+      const artist = room.tiebreak ? '' : clean(value.artist, 100, 'Исполнитель')
+      if title == '' && artist == '' { fail('Введите название или исполнителя.') }
+      room.answers[key] = { option: '', title, artist }
+      return
+    }
+    const option = clean(value.option, 30, 'Ответ')
+    if room.game == 0 && findPlayer(room, option) == null { fail('Выберите имя из списка.') }
+    if room.game == 2 && !['0', '1', '2'].includes(option) { fail('Выберите один из вариантов.') }
+    room.answers[key] = { option, title: '', artist: '' }
+    return
+  }
+  if actor.role != 'host' { fail('У этого экрана нет доступа к управлению.') }
+  switch name {
+  case 'settings': settings(room, value, hasMedia)
+  case 'team':
+    const member = findPlayer(room, value.playerId)
+    if room.phase != 'lobby' || member == null || (value.team != 0 && value.team != 1) { fail('Команда недоступна.') }
+    if member != null {
+      member.team = value.team
+      assignCaptains(room)
+    }
+  case 'captain':
+    const member = findPlayer(room, value.playerId)
+    if room.phase != 'lobby' || member == null { fail('Капитан недоступен.') }
+    if member != null { room.captains[member.team] = member.id }
+  case 'advance':
+    if value.roundId != room.roundId || value.phase != room.phase { fail('Экран обновился. Проверьте текущий раунд.') }
+    advance(room, now)
+  case 'grade':
+    const key = String(value.team)
+    if room.game != 1 || room.phase != 'closed' || room.roundId != value.roundId ||
+        !['0', '1'].includes(key) || room.answers[key] == null { fail('Этот ответ нельзя оценить.') }
+    room.marks[key] = { title: value.title == true, artist: value.artist == true && !room.tiebreak }
+  case 'tiebreak':
+    if room.game != 1 || room.phase != 'gameOver' || room.teams[0] != room.teams[1] { fail('Тай-брейк доступен при ничьей.') }
+    room.tiebreak = true
+    resetRound(room)
+  default: fail('Неизвестное действие.')
+  }
+}
+
+export func snapshot(room Room, actor Actor, now number) any {
+  const player = findPlayer(room, actor.playerId)
+  const key = room.game == 1 && player != null ? String(player.team) : actor.playerId
+  const host = actor.role == 'host'
+  const lobby = room.phase == 'lobby'
+  const fact = room.game == 0 ? findPlayer(room, room.facts[room.round]) : null
+  const photo = room.game == 2 ? room.photos[room.round] : null
+  const eligible = player != null && (room.game != 1 || room.captains[player.team] == player.id)
+  const submitted = Object.keys(room.answers).length
+  let publicReveal any = null
+  if room.reveal != null {
+    const result = room.reveal
+    publicReveal = {
+      heading: result.heading, detail: result.detail, correctCount: result.correctCount, total: result.total,
+      points: room.game == 1 ? result.points : {}, own: result.points[key] ?? 0,
+    }
+  }
+  return {
+    id: room.id, role: actor.role, version: room.version, now,
+    game: room.game, phase: room.phase, round: room.round, roundId: room.roundId, count: roundCount(room),
+    deadline: room.deadline, transition: room.transition, tiebreak: room.tiebreak,
+    teamNames, teams: room.teams, captains: room.captains,
+    players: room.players.map(member => ({ id: member.id, name: member.name, team: member.team, facts: member.facts, photos: member.photos, ready: lobby && Boolean(member.fact) })),
+    factCount: room.players.filter(member => Boolean(member.fact)).length,
+    prompt: room.game == 0 ? fact?.fact ?? '' : photo?.question ?? '',
+    options: photo?.options ?? [], media: photo?.media ?? '',
+    eligible, submitted, ownAnswer: eligible ? room.answers[key] ?? null : null, reveal: publicReveal,
+    own: player == null ? null : { id: player.id, fact: lobby ? player.fact : '', team: player.team },
+    connect: host ? { invite: room.invite, screenToken: room.screenToken }
+      : actor.role == 'tv' && lobby ? { invite: room.invite, screenToken: '' } : null,
+    settings: host && lobby ? { tracks: room.tracks, photos: room.photos } : null,
+    grading: host && room.game == 1 && room.phase == 'closed' ? { answers: room.answers, marks: room.marks, key: room.tiebreak ? null : room.tracks[room.round] } : null,
+  }
+}

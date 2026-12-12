@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#073e32">
+  <title>Новый год дома</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <main id="app">
+    <div id="back-snow" aria-hidden="true"><canvas id="ambient"></canvas></div>
+    <section id="view"><p class="wait">Открываем новогодние игры…</p></section>
+    <p id="status" role="status" hidden></p>
+    <div id="transition" aria-hidden="true" hidden><canvas></canvas><strong></strong></div>
+    <div id="award" aria-hidden="true" hidden><div class="award-rays"></div><div class="award-body"></div></div>
+    <dialog id="settings" aria-labelledby="settings-title"></dialog>
+  </main>
+  <script type="module" src="./app.rk"></script>
+</body>
+</html>

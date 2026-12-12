@@ -1,0 +1,19 @@
+{
+  "name": "new-year-party",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "bun scripts/build.ts",
+    "start": "bun --preload rooklang/bun/register src/server/main.rk",
+    "dev": "bun run build && bun run start",
+    "test": "bun test --preload rooklang/bun/register"
+  },
+  "dependencies": {
+    "qrcode-generator": "1.4.4",
+    "rooklang": "1.0.0"
+  },
+  "devDependencies": {
+    "@types/bun": "1.4.4"
+  }
+}

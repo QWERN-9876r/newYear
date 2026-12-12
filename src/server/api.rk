@@ -1,0 +1,175 @@
+import { Database } from 'bun:sqlite'
+import { mkdirSync } from 'node:fs'
+import { dirname, resolve, sep } from 'node:path'
+import { networkInterfaces } from 'node:os'
+import { action, authenticate, createRoom, join, secret, snapshot, tick, Room } from './game.rk'
+
+const databasePath = Bun.env.PARTY_DB ?? './data/party.sqlite'
+if databasePath != ':memory:' { mkdirSync(dirname(databasePath), { recursive: true }) }
+const db = new Database(databasePath)
+db.run('PRAGMA journal_mode = WAL')
+db.run('CREATE TABLE IF NOT EXISTS rooms (id TEXT PRIMARY KEY, payload TEXT NOT NULL)')
+db.run('CREATE TABLE IF NOT EXISTS media (id TEXT PRIMARY KEY, room TEXT NOT NULL, mime TEXT NOT NULL, body BLOB NOT NULL)')
+const getRoom = db.query<any, any>('SELECT payload FROM rooms WHERE id = ?')
+const saveRoom = db.query<any, any>('INSERT INTO rooms (id, payload) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET payload = excluded.payload')
+const getMedia = db.query<any, any>('SELECT mime, body FROM media WHERE id = ?')
+const ownsMedia = db.query<any, any>('SELECT 1 FROM media WHERE room = ? AND id = ?')
+const countMedia = db.query<any, any>('SELECT COUNT(*) AS count FROM media WHERE room = ?')
+const addMedia = db.query<any, any>('INSERT INTO media (id, room, mime, body) VALUES (?, ?, ?, ?)')
+const publicRoot = resolve(Bun.env.PARTY_PUBLIC ?? './dist')
+const siteOrigin = Bun.env.PARTY_SITE_ORIGIN ?? 'https://qwern-9876r.github.io'
+
+func lanOrigin(url URL) string {
+  if !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) { return '' }
+  const advertised = Bun.env.PARTY_LAN_URL
+  if advertised != null { return advertised }
+  const interfaces any = networkInterfaces()
+  for name in ['en0', 'en1', 'eth0', 'wlan0', ...Object.keys(interfaces)] {
+    for address in interfaces[name] ?? [] {
+      if address.family == 'IPv4' && !address.internal && /^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)/.test(address.address) {
+        return `http://${address.address}:${url.port == '' ? '80' : url.port}`
+      }
+    }
+  }
+  return ''
+}
+
+func reply(value any, status number) Response {
+  return Response.json(value, { status, headers: { 'cache-control': 'no-store' } })
+}
+
+func problem(message string, status number) Response {
+  return reply({ error: message }, status)
+}
+
+func save(room Room, now number) {
+  room.updated = now
+  room.version++
+  saveRoom.run(room.id, JSON.stringify(room))
+}
+
+async func body(request Request) any {
+  const content = await request.text()
+  if content.length > 30000 { throw new Error('Слишком много данных.') }
+  return JSON.parse(content)
+}
+
+func signature(data Uint8Array, mime string) bool {
+  if mime == 'image/jpeg' { return data[0] == 255 && data[1] == 216 && data[2] == 255 }
+  if mime == 'image/png' {
+    return data[0] == 137 && data[1] == 80 && data[2] == 78 && data[3] == 71 && data[4] == 13 && data[5] == 10 && data[6] == 26 && data[7] == 10
+  }
+  if mime == 'image/webp' {
+    const bytes = new TextDecoder().decode(data.slice(0, 12))
+    return bytes.startsWith('RIFF') && bytes.endsWith('WEBP')
+  }
+  return false
+}
+
+async func dispatch(request Request, url URL) Response {
+  const path = url.pathname
+  const method = request.method
+  const now = Date.now()
+  if path == '/api/health' && method == 'GET' { return reply({ ok: true }, 200) }
+  if path == '/api/rooms' && method == 'POST' {
+    const input = await body(request)
+    const key = Bun.env.PARTY_HOST_KEY ?? ''
+    if key != '' && input?.key != key { return problem('Неверный ключ ведущего.', 403) }
+    const room = createRoom()
+    save(room, now)
+    return reply({ room: room.id, token: room.hostToken }, 201)
+  }
+  const photoMatch = path.match(/^\/api\/media\/([A-Za-z0-9_-]{24})$/)
+  if photoMatch != null && method == 'GET' {
+    const photo = getMedia.get(photoMatch[1])
+    if photo == null { return problem('Фотография не найдена.', 404) }
+    return new Response(photo.body, { headers: { 'content-type': photo.mime, 'cache-control': 'private, max-age=300', 'x-content-type-options': 'nosniff' } })
+  }
+  const match = path.match(/^\/api\/rooms\/([a-f0-9]{8})\/(join|state|action|media)$/)
+  if match == null { return problem('Такого адреса нет.', 404) }
+  const item = getRoom.get(match[1])
+  if item == null { return problem('Комната не найдена.', 404) }
+  let room = JSON.parse(item.payload) as Room
+  const endpoint = match[2]
+  if endpoint == 'join' && method == 'POST' {
+    const input = await body(request)
+    // Load again after reading the body so two phones cannot overwrite each other's join.
+    const fresh = getRoom.get(room.id)
+    room = JSON.parse(fresh.payload) as Room
+    if input?.invite != room.invite { return problem('Ссылка-приглашение недействительна.', 403) }
+    const player = join(room, input.name)
+    save(room, Date.now())
+    return reply({ room: room.id, token: player.token }, 201)
+  }
+  const header = request.headers.get('authorization') ?? ''
+  const actor = authenticate(room, header.startsWith('Bearer ') ? header.slice(7) : '')
+  if actor == null { return problem('Ссылка недействительна или нужно войти заново.', 403) }
+  if endpoint == 'state' && method == 'GET' {
+    if tick(room, now) { save(room, now) }
+    return reply({ ...snapshot(room, actor, now), lan: lanOrigin(url) }, 200)
+  }
+  if endpoint == 'action' && method == 'POST' {
+    const input = await body(request)
+    const latest = getRoom.get(room.id)
+    room = JSON.parse(latest.payload) as Room
+    const time = Date.now()
+    if tick(room, time) { save(room, time) }
+    action(room, actor, input, time, id => ownsMedia.get(room.id, id) != null)
+    save(room, time)
+    return reply({ ...snapshot(room, actor, time), lan: lanOrigin(url) }, 200)
+  }
+  if endpoint == 'media' && method == 'POST' {
+    if actor.role != 'host' || room.phase != 'lobby' { return problem('Загружать фото может ведущий до начала игры.', 403) }
+    const mime = request.headers.get('content-type') ?? ''
+    if !['image/jpeg', 'image/png', 'image/webp'].includes(mime) { return problem('Выберите JPEG, PNG или WebP.', 415) }
+    const data = new Uint8Array(await request.arrayBuffer())
+    if data.length < 20 || data.length > 8000000 || !signature(data, mime) {
+      return problem('Фотография повреждена или больше 8 МБ.', 400)
+    }
+    const current = getRoom.get(room.id)
+    const currentRoom = JSON.parse(current.payload) as Room
+    if currentRoom.phase != 'lobby' { return problem('Игра уже началась.', 409) }
+    if countMedia.get(room.id).count >= 30 { return problem('В этой комнате достигнут лимит загрузок фотографий.', 413) }
+    const id = secret()
+    addMedia.run(id, room.id, mime, data)
+    return reply({ id }, 201)
+  }
+  return problem('Метод недоступен.', 405)
+}
+
+async func apiResponse(request Request, url URL) Response {
+  try {
+    return request.method == 'OPTIONS' ? new Response(null, { status: 204 }) : await dispatch(request, url)
+  } catch problemValue {
+    return problem(problemValue instanceof Error ? problemValue.message : 'Не удалось сохранить действие.', 400)
+  }
+}
+
+export async func handle(request Request) Response {
+  const url = new URL(request.url)
+  if !url.pathname.startsWith('/api/') {
+    if request.method != 'GET' && request.method != 'HEAD' { return problem('Метод недоступен.', 405) }
+    const decoded, decodeError = try decodeURIComponent(url.pathname)
+    if decodeError != null { return problem('Адрес повреждён.', 400) }
+    const name = decoded == '/' ? '/index.html' : decoded
+    const file = resolve(publicRoot, `.${name}`)
+    if !file.startsWith(publicRoot + sep) { return problem('Файл не найден.', 404) }
+    const asset = Bun.file(file)
+    if !(await asset.exists()) { return problem('Файл не найден.', 404) }
+    return new Response(request.method == 'HEAD' ? null : asset, { headers: { 'content-type': asset.type, 'x-content-type-options': 'nosniff' } })
+  }
+
+  const origin = request.headers.get('origin') ?? ''
+  if origin != '' && origin != url.origin && origin != siteOrigin {
+    return problem('Этот сайт не подключён к серверу игры.', 403)
+  }
+  const result = await apiResponse(request, url)
+  if origin != '' {
+    result.headers.set('access-control-allow-origin', origin)
+    result.headers.set('vary', 'Origin')
+    result.headers.set('access-control-allow-methods', 'GET, POST, OPTIONS')
+    result.headers.set('access-control-allow-headers', 'Authorization, Content-Type')
+    result.headers.set('access-control-max-age', '600')
+  }
+  return result
+}

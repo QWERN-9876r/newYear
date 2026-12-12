@@ -1,0 +1,474 @@
+import { createPartyAudio, readClips, writeClips } from './audio.js'
+import { snowReady } from './snow-loader.js'
+import { editorView, esc, games, home, hostView, phoneView, tvView } from './views.rk'
+
+const query = new URLSearchParams(location.search)
+const invite = query.get('invite') ?? ''
+const role = query.get('view') == 'tv' ? 'tv' : invite != '' ? 'player' : 'host'
+const index = new URL('./', location.href)
+const view = document.getElementById('view') as HTMLElement
+const status = document.getElementById('status') as HTMLElement
+const dialog = document.getElementById('settings') as HTMLDialogElement
+const curtain = document.getElementById('transition') as HTMLElement
+const award = document.getElementById('award') as HTMLElement
+const reduced = matchMedia('(prefers-reduced-motion: reduce)')
+const audio = createPartyAudio()
+const trackFiles Map<number, File> = new Map()
+const photoFiles Map<number, File> = new Map()
+
+let room = query.get('room') ?? (role == 'host' ? localStorage.getItem('party-last-room') ?? '' : '')
+const configuredApi = process.env.PARTY_API ?? ''
+const local = location.hostname != '' && !location.hostname.endsWith('.github.io') ? location.origin : ''
+let api = query.get('api') ?? (role == 'host' ? localStorage.getItem('party-last-api') : null) ?? (configuredApi == '' ? local : configuredApi)
+let token = ''
+let state any = null
+let draft any = null
+let gpu any = null
+let ambient any = null
+let flakes any = null
+let picked = ''
+let screenKey = ''
+let skew = 0
+let seenTransition = 0
+let transitionAt = 0
+let awardTimer = 0
+let pulseTimer = 0
+let messageTimer = 0
+let busy = false
+let polling = false
+let loadedAudio = ''
+
+func normalize(url string) string {
+  const parsed = new URL(url)
+  if parsed.username != '' || parsed.password != '' || !['https:', 'http:'].includes(parsed.protocol) ||
+      (location.protocol == 'https:' && parsed.protocol != 'https:') {
+    throw new Error('Для опубликованного сайта укажите HTTPS-адрес сервера игры.')
+  }
+  return parsed.origin
+}
+
+func key() string { return `party:${api}:${room}:${role}` }
+
+try {
+  if api != '' { api = normalize(api) }
+  if room != '' && api != '' {
+    const screenToken = new URLSearchParams(location.hash.slice(1)).get('token') ?? ''
+    token = role == 'tv' && screenToken != '' ? screenToken : localStorage.getItem(key()) ?? ''
+    if role == 'tv' && screenToken != '' {
+      localStorage.setItem(key(), token)
+      history.replaceState(null, '', location.pathname + location.search)
+    }
+  }
+} catch { api = '' }
+document.documentElement.dataset.role = role
+
+func message(text string, timeoutMs number) {
+  const inline = dialog.querySelector<HTMLElement>('[data-editor-status]')
+  if dialog.open && inline != null {
+    inline.textContent = text
+    inline.hidden = text == ''
+    return
+  }
+  clearTimeout(messageTimer)
+  status.textContent = text
+  status.hidden = text == ''
+  if text != '' && timeoutMs > 0 {
+    messageTimer = window.setTimeout(() => { status.hidden = true }, timeoutMs)
+  }
+}
+
+func links(viewName string, inviteToken string, screenToken string) string {
+  const useLan = viewName != 'tv' && api == index.origin && ['localhost', '127.0.0.1', '[::1]'].includes(index.hostname) && Boolean(state?.lan)
+  const url = useLan ? new URL(state.lan) : new URL(index)
+  url.searchParams.set('room', room)
+  if !useLan && api != url.origin { url.searchParams.set('api', api) }
+  if viewName == 'tv' {
+    url.searchParams.set('view', 'tv')
+    url.hash = `token=${encodeURIComponent(screenToken)}`
+  } else {
+    url.searchParams.set('invite', inviteToken)
+  }
+  return url.href
+}
+
+async func request(path string, options RequestInit) any {
+  if api == '' { throw new Error('Укажите HTTPS-адрес сервера игры.') }
+  const headers = new Headers(options.headers)
+  if token != '' { headers.set('authorization', `Bearer ${token}`) }
+  const response = await fetch(`${api}/api${path}`, { ...options, headers, signal: AbortSignal.timeout(10000) })
+  if !(response.headers.get('content-type') ?? '').includes('application/json') {
+    throw new Error('По этому адресу нет сервера новогодней игры.')
+  }
+  const body any = await response.json()
+  if !response.ok {
+    throw Object.assign(new Error(body?.error ?? 'Сервер не принял запрос.'), { cause: response.status })
+  }
+  return body
+}
+
+async func post(path string, payload any) any {
+  return await request(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) })
+}
+
+func remember(replies any) {
+  room = replies.room
+  token = replies.token
+  localStorage.setItem(key(), token)
+  if role == 'host' {
+    localStorage.setItem('party-last-room', room)
+    localStorage.setItem('party-last-api', api)
+  }
+}
+
+async func restoreAudio() {
+  if role != 'host' || token == '' || loadedAudio == key() { return }
+  const sessionKey = key()
+  loadedAudio = sessionKey
+  try {
+    const saved = await readClips(sessionKey)
+    if key() == sessionKey {
+      saved.forEach((entry any) => {
+        if !trackFiles.has(entry[0]) { trackFiles.set(entry[0], entry[1]) }
+      })
+    }
+  } catch { return }
+}
+
+func now() number { return Date.now() + skew }
+
+func timer() {
+  if state == null || state.deadline == 0 { return }
+  const element = view.querySelector('[data-clock]')
+  if element == null { return }
+  const left = Math.max(0, Math.ceil((state.deadline - now()) / 1000))
+  element.textContent = `00:${String(left).padStart(2, '0')}`
+}
+
+func mountSnow() {
+  if gpu == null { return }
+  if role == 'tv' && ambient == null {
+    ambient = gpu.createWinterSnow(document.querySelector('#ambient'))
+  }
+  if ambient != null {
+    if reduced.matches { ambient.stop() } else { ambient.start() }
+  }
+  if flakes == null && curtain.hidden == false {
+    flakes = gpu.createWinterSnow(curtain.querySelector('canvas'), { storm: true })
+  }
+  if flakes != null {
+    if curtain.hidden == false && !reduced.matches {
+      flakes.start(performance.now() + transitionAt - now())
+    } else { flakes.stop() }
+  }
+}
+
+snowReady.then(module => {
+  gpu = module
+  mountSnow()
+})
+reduced.addEventListener('change', mountSnow)
+
+func render(force bool) {
+  if state == null {
+    view.innerHTML = home(api, role == 'player', role == 'tv')
+    return
+  }
+  if !force && transitionAt != 0 && now() < transitionAt + 960 && screenKey != '' { return }
+  const phoneKey = `${state.roundId}:${state.phase}:${state.eligible}:${state.ownAnswer != null}:${state.game == 0 ? state.players.length : 0}:${state.phase == 'lobby' ? state.own?.fact : ''}:${picked}`
+  const signature = role == 'player' ? phoneKey : `${state.version}`
+  if !force && signature == screenKey { return }
+  screenKey = signature
+  const joinLink = state.connect != null ? links('player', state.connect.invite, '') : ''
+  if role == 'tv' {
+    view.innerHTML = tvView(state, joinLink, api)
+  } else if role == 'player' {
+    view.innerHTML = phoneView(state, picked)
+  } else {
+    const tvLink = state.connect != null ? links('tv', '', state.connect.screenToken) : ''
+    view.innerHTML = hostView(state, joinLink, tvLink, audio.enabled(), state.transition != null && now() < state.transition.end)
+  }
+  timer()
+}
+
+func hideAward() {
+  clearTimeout(awardTimer)
+  clearTimeout(pulseTimer)
+  award.hidden = true
+}
+
+func showAward(label string, rows any[], buzz bool) {
+  hideAward()
+  const html = rows.map(item => `<div><strong>+${esc(item.points)}</strong><span>${item.points == 1 ? 'балл' : 'балла'}</span>${item.team ? `<small>${esc(item.team)}</small>` : ''}</div>`).join('')
+  const content = award.querySelector('.award-body') as HTMLElement
+  content.innerHTML = `<p>${esc(label)}</p><section class="${rows.length > 1 ? 'pair' : ''}">${html}</section>`
+  award.hidden = false
+  if buzz { pulseTimer = window.setTimeout(() => navigator.vibrate?.([45, 55, 75]), 120) }
+  awardTimer = window.setTimeout(() => {
+    award.hidden = true
+    if role == 'tv' && state.game == 0 && state.phase == 'revealed' {
+      view.querySelector('.sleigh')?.classList.add('flying')
+    }
+  }, 2200)
+}
+
+func revealEffects() {
+  const winning any[] = []
+  if state.game == 1 {
+    for let team = 0; team < 2; team++ {
+      const points = Number(state.reveal.points[team] ?? 0)
+      if points > 0 { winning.push({ points, team: state.teamNames[team] }) }
+    }
+  } else if state.reveal.correctCount > 0 { winning.push({ points: 1 }) }
+  if role == 'host' {
+    if winning.length > 0 { audio.play('score', Math.max(...winning.map(item => Number(item.points)))) }
+    if state.game == 0 {
+      const round = state.roundId
+      setTimeout(() => { if state?.roundId == round && state.phase == 'revealed' { audio.play('sleigh') } }, winning.length > 0 ? 2200 : 0)
+    }
+  } else if role == 'tv' && winning.length > 0 {
+    showAward(state.game == 1 ? 'Баллы за раунд' : 'За верный ответ', winning, false)
+  } else if role == 'tv' && state.game == 0 {
+    view.querySelector('.sleigh')?.classList.add('flying')
+  } else if role == 'player' && state.reveal.own > 0 {
+    showAward(state.game == 1 ? 'Баллы вашей команды' : 'Верно!', [{ points: state.reveal.own }], true)
+  }
+}
+
+func transitionTo(change any) {
+  seenTransition = change.id
+  transitionAt = change.start
+  view.inert = true
+  const heading = curtain.querySelector('strong') as HTMLElement
+  heading.textContent = games[change.to]
+  setTimeout(() => {
+    if seenTransition != change.id || now() >= change.end { return }
+    hideAward()
+    curtain.style.setProperty('--shift', `${Math.min(0, change.start - now())}ms`)
+    curtain.hidden = false
+    mountSnow()
+    if role == 'host' && now() - change.start < 550 { audio.play('storm') }
+  }, Math.max(0, change.start - now()))
+  setTimeout(() => { if seenTransition == change.id { render(true) } }, Math.max(0, change.change - now()) + 15)
+  setTimeout(() => {
+    if seenTransition != change.id { return }
+    curtain.hidden = true
+    flakes?.stop()
+    transitionAt = 0
+    view.inert = false
+    render(true)
+  }, Math.max(0, change.end - now()) + 15)
+}
+
+func apply(next any) {
+  if state != null && next.version < state.version { return }
+  const previous = state
+  skew = next.now - Date.now()
+  state = next
+  if previous?.roundId != state.roundId {
+    picked = ''
+    hideAward()
+  }
+  if state.transition != null && state.transition.id != seenTransition && now() < state.transition.end {
+    transitionTo(state.transition)
+  }
+  if role == 'host' && previous != null && state.phase == 'closed' && previous.phase != 'closed' {
+    audio.stopClip()
+    audio.play('close')
+  }
+  render(false)
+  if previous != null && previous.roundId == state.roundId && previous.phase != 'revealed' && state.phase == 'revealed' {
+    revealEffects()
+  }
+}
+
+async func refresh() {
+  if polling || token == '' { return }
+  polling = true
+  try {
+    apply(await request(`/rooms/${room}/state`, {}))
+  } catch failure {
+    message(failure instanceof Error ? failure.message : 'Связь прервалась. Переподключаемся…', 4000)
+    if failure instanceof Error && (failure.cause == 403 || failure.cause == 404) {
+      localStorage.removeItem(key())
+      token = ''
+      state = null
+      screenKey = ''
+    }
+    if state == null { render(true) }
+  } finally { polling = false }
+}
+
+async func send(action any) {
+  apply(await post(`/rooms/${room}/action`, action))
+}
+
+func collectEditor() {
+  const form = dialog.querySelector('form')
+  if form == null { return }
+  const fields = new FormData(form)
+  draft.tracks.forEach((track, i) => {
+    track.title = String(fields.get(`track-title-${i}`) ?? '')
+    track.artist = String(fields.get(`track-artist-${i}`) ?? '')
+  })
+  draft.photos.forEach((photo, i) => {
+    photo.question = String(fields.get(`photo-question-${i}`) ?? '')
+    photo.story = String(fields.get(`photo-story-${i}`) ?? '')
+    photo.answer = Number(fields.get(`photo-answer-${i}`))
+    photo.options = [0, 1, 2].map(j => String(fields.get(`photo-option-${i}-${j}`) ?? ''))
+  })
+}
+
+func paintEditor(section string) {
+  dialog.innerHTML = editorView(draft, trackFiles, photoFiles)
+  if section == 'photo' {
+    const groups = dialog.querySelectorAll('details')
+    groups[0].removeAttribute('open')
+    groups[1].setAttribute('open', '')
+  }
+}
+
+async func submit(form HTMLFormElement) {
+  const fields = new FormData(form)
+  switch form.dataset.form {
+  case 'create':
+    api = normalize(String(fields.get('api') ?? ''))
+    token = ''
+    remember(await post('/rooms', { key: String(fields.get('key') ?? '') }))
+    await restoreAudio()
+    await refresh()
+  case 'join':
+    remember(await post(`/rooms/${room}/join`, { invite, name: String(fields.get('name') ?? '') }))
+    await refresh()
+  case 'fact': await send({ action: 'fact', fact: String(fields.get('fact') ?? '') })
+  case 'music': await send({ action: 'answer', roundId: state.roundId, title: String(fields.get('title') ?? ''), artist: String(fields.get('artist') ?? '') })
+  case 'settings':
+    collectEditor()
+    message('Сохраняем настройки…', 0)
+    for let i = 0; i < draft.photos.length; i++ {
+      const file = photoFiles.get(i)
+      if file != null {
+        const upload = await request(`/rooms/${room}/media`, { method: 'POST', headers: { 'content-type': file.type }, body: file })
+        draft.photos[i].media = upload.id
+        photoFiles.delete(i)
+      }
+    }
+    await send({ action: 'settings', tracks: draft.tracks, photos: draft.photos })
+    dialog.close()
+    try {
+      await writeClips(key(), trackFiles)
+      message('Настройки сохранены.', 3500)
+    } catch { message('Настройки сохранены. Отрывки доступны в открытой вкладке.', 6000) }
+  }
+}
+
+async func hostAdvance() {
+  const current = state
+  const clip = current.game == 1 && current.phase == 'ready' && current.tiebreak != true
+  if clip { audio.clip(trackFiles.get(current.round), current.round) }
+  try {
+    if current.game == 1 && current.phase == 'closed' {
+      const grades = Array.from(view.querySelectorAll<HTMLElement>('[data-team-grade]')).filter(box => !box.hasAttribute('disabled')).map(box => ({
+        action: 'grade', roundId: current.roundId, team: Number(box.dataset.teamGrade),
+        title: Boolean(box.querySelector<HTMLInputElement>('[data-grade="title"]')?.checked),
+        artist: Boolean(box.querySelector<HTMLInputElement>('[data-grade="artist"]')?.checked),
+      }))
+      for grade in grades { await send(grade) }
+    }
+    await send({ action: 'advance', phase: current.phase, roundId: current.roundId })
+  } catch failure {
+    if clip { audio.stopClip() }
+    throw failure
+  }
+}
+
+async func click(button HTMLElement) {
+  const chosen = button.dataset.choice
+  if chosen != null {
+    picked = chosen
+    render(true)
+    view.querySelector<HTMLElement>('[data-choice][aria-pressed="true"]')?.focus()
+    return
+  }
+  const captain = button.dataset.captain
+  if captain != null { await send({ action: 'captain', playerId: captain }); return }
+  switch button.dataset.click {
+  case 'answer':
+    if picked != '' { await send({ action: 'answer', roundId: state.roundId, option: picked }) }
+  case 'advance': await hostAdvance()
+  case 'tiebreak': await send({ action: 'tiebreak' })
+  case 'effects': audio.toggle(); render(true)
+  case 'sound-test': audio.test()
+  case 'new-room':
+    localStorage.removeItem('party-last-room')
+    room = ''
+    token = ''
+    state = null
+    screenKey = ''
+    seenTransition = 0
+    trackFiles.clear()
+    render(true)
+  case 'copy':
+    const link = links('player', state.connect.invite, '')
+    if navigator.clipboard != null {
+      await navigator.clipboard.writeText(link)
+      message('Ссылка скопирована.', 3500)
+    } else { window.prompt('Скопируйте ссылку', link) }
+  case 'settings':
+    draft = structuredClone(state.settings)
+    paintEditor('track')
+    dialog.showModal()
+  case 'close-settings': dialog.close()
+  case 'add-track': collectEditor(); draft.tracks.push({ title: '', artist: '' }); paintEditor('track')
+  case 'remove-track': collectEditor(); trackFiles.delete(draft.tracks.length - 1); draft.tracks.pop(); paintEditor('track')
+  case 'add-photo': collectEditor(); draft.photos.push({ media: '', question: '', story: '', answer: 0, options: ['', '', ''] }); paintEditor('photo')
+  case 'remove-photo': collectEditor(); photoFiles.delete(draft.photos.length - 1); draft.photos.pop(); paintEditor('photo')
+  }
+}
+
+async func run(task func() Promise<void>) {
+  if busy { return }
+  busy = true
+  try {
+    await task()
+  } catch failure {
+    message(failure instanceof Error ? failure.message : 'Попробуйте ещё раз.', 6000)
+    await refresh()
+  } finally { busy = false }
+}
+
+document.addEventListener('click', event => {
+  if role == 'host' { audio.wake() }
+  const target = event.target as Element
+  const button = target.closest<HTMLElement>('[data-click], [data-choice], [data-captain]')
+  if button != null { run(() => click(button)) }
+})
+document.addEventListener('submit', event => {
+  const form = event.target as HTMLFormElement
+  if form.dataset.form == null { return }
+  event.preventDefault()
+  run(() => submit(form))
+})
+document.addEventListener('change', event => {
+  const element = event.target as HTMLInputElement
+  if element.dataset.teamMember != null {
+    run(() => send({ action: 'team', playerId: element.dataset.teamMember, team: Number(element.value) }))
+    return
+  }
+  const track = element.dataset.trackFile
+  const photo = element.dataset.photoFile
+  if track == null && photo == null { return }
+  const files = track != null ? trackFiles : photoFiles
+  const slot = Number(track ?? photo)
+  const file = element.files?.[0]
+  if file == null { files.delete(slot) } else { files.set(slot, file) }
+  const hint = element.parentElement?.querySelector('small')
+  if hint != null { hint.textContent = file?.name ?? '' }
+})
+
+if token == '' { render(true) } else {
+  restoreAudio()
+  refresh()
+}
+setInterval(() => { if !document.hidden { refresh() } }, 750)
+setInterval(timer, 150)
+document.addEventListener('visibilitychange', () => { if !document.hidden { refresh() } })

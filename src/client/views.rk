@@ -1,0 +1,160 @@
+import qrcode from 'qrcode-generator'
+
+export const games = ['Кто из наших?', 'Музыкальный батл', 'Что было дальше?']
+const hints = ['Однажды на Новый год я…', 'В этом году я впервые…', 'В детстве я всерьёз верил, что…']
+
+export func esc(value any) string {
+  return String(value ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;')
+}
+
+export func makeQR(link string) string {
+  const code = qrcode(0, 'M')
+  code.addData(link)
+  code.make()
+  return code.createDataURL(7, 28)
+}
+
+func names(state any, field string) string {
+  const rows = [...state.players].sort((a, b) => b[field] - a[field])
+  return rows.map(p => `<li><span>${esc(p.name)}</span><strong>${esc(p[field])}</strong></li>`).join('')
+}
+
+func teams(state any) string {
+  return `<div class="team-score"><span>Мандарины <strong>${esc(state.teams[0])}</strong></span><span>Снежки <strong>${esc(state.teams[1])}</strong></span></div>`
+}
+
+func roundLabel(state any) string {
+  if state.tiebreak == true { return 'Тай-брейк' }
+  const name = ['История', 'Трек', 'Кадр'][state.game]
+  return `${name} ${Number(state.round) + 1} из ${state.count}`
+}
+
+func progress(state any) string {
+  if state.phase == 'open' || state.phase == 'listening' {
+    return '<strong class="timer" data-clock>00:00</strong>'
+  }
+  return ''
+}
+
+func result(state any) string {
+  if state.game == 1 { return teams(state) }
+  const field = state.game == 0 ? 'facts' : 'photos'
+  return `<ol class="results">${names(state, field)}</ol>`
+}
+
+func allResults(state any) string {
+  return `<div class="final-results"><section><h2>Кто из наших?</h2><ol class="results">${names(state, 'facts')}</ol></section><section><h2>Музыкальный батл</h2>${teams(state)}</section><section><h2>Что было дальше?</h2><ol class="results">${names(state, 'photos')}</ol></section></div>`
+}
+
+export func home(api string, hasInvite bool, isTV bool) string {
+  if isTV {
+    return '<div class="welcome"><h1>Экран для телевизора</h1><p>Откройте его по кнопке «Экран для ТВ» на пульте ведущего.</p></div>'
+  }
+  if hasInvite {
+    return '<div class="welcome"><h1>Новый год дома</h1><form data-form="join"><label>Ваше имя<input name="name" maxlength="32" autocomplete="nickname" required></label><button class="primary">Войти в игру</button></form></div>'
+  }
+  return `<div class="welcome"><div class="paper-stripe" aria-hidden="true"></div><h1>Новый год дома</h1><form data-form="create"><label>Адрес сервера игры<input name="api" value="${esc(api)}" autocomplete="url" placeholder="https://…" required></label><label>Ключ ведущего<input name="key" type="password" autocomplete="current-password"></label><button class="primary">Создать комнату</button></form></div>`
+}
+
+export func tvView(state any, joinLink string, api string) string {
+  if state.phase == 'lobby' {
+    const qr = joinLink != '' ? `<img class="qr" src="${makeQR(joinLink)}" alt="QR-код для входа в комнату"><p>Наведите камеру телефона</p>` : ''
+    return `<article class="tv-scene tv-lobby"><img class="sleigh" src="./sleigh.webp" alt=""><div><h1>Новый год дома</h1>${qr}<p>${state.players.length} из 10 в комнате</p></div></article>`
+  }
+  const name = esc(games[state.game])
+  if state.phase == 'finished' {
+    return `<article class="tv-scene final-scene"><h1>С Новым годом!</h1>${allResults(state)}</article>`
+  }
+  if state.phase == 'gameOver' {
+    return `<article class="tv-scene final-scene"><h1>${name}</h1>${result(state)}</article>`
+  }
+  const header = `<header class="tv-top"><strong>${name}</strong><span>${esc(roundLabel(state))}</span></header>`
+  const revealed = state.phase == 'revealed'
+  const heading = revealed ? `<h2>${esc(state.reveal.heading)}</h2>` : ''
+  const footer = revealed ? `<span>Угадали ${state.reveal.correctCount} из ${state.reveal.total}</span>`
+    : state.phase == 'closed' ? '<span>Ответы закрыты</span>' : '<span>Ответьте с телефона</span>'
+  if state.game == 0 {
+    return `<article class="tv-scene fact-scene">${header}<div class="winter-sky"><div class="moon"></div><img class="sleigh" src="./sleigh.webp" alt=""></div><div class="postcard">${heading}<blockquote>«${esc(state.prompt)}».</blockquote></div><footer class="tv-foot">${footer}${progress(state)}</footer><div class="snowbank" aria-hidden="true"><i></i><i></i><i></i><i></i></div></article>`
+  }
+  if state.game == 1 {
+    const musicTitle = revealed ? state.reveal.heading : state.phase == 'listening' ? 'Слушаем' : state.phase == 'closed' ? 'Проверяем ответы' : 'Угадайте песню'
+    const detail = revealed ? state.reveal.detail : state.tiebreak == true ? 'Мелодию напевает ведущий' : 'Название и исполнитель'
+    return `<article class="tv-scene concert" data-phase="${esc(state.phase)}">${header}<div class="concert-stage"><div class="record" aria-hidden="true"></div><div><h1>${esc(musicTitle)}</h1><p>${esc(detail)}</p></div></div><footer class="tv-foot">${teams(state)}${progress(state)}</footer></article>`
+  }
+  const image = state.media ? `${api}/api/media/${encodeURIComponent(state.media)}` : './album.jpg'
+  return `<article class="tv-scene album">${header}<figure><img src="${esc(image)}" alt="Фото для семейной истории"><figcaption>${revealed ? `${heading}<p>${esc(state.reveal.detail)}</p>` : `<h2>${esc(state.prompt)}</h2>`}</figcaption></figure><footer class="tv-foot">${footer}${progress(state)}</footer></article>`
+}
+
+func phoneShell(label string, title string, content string) string {
+  return `<article class="phone-card"><header class="phone-banner"><small>${esc(label)}</small><h1>${esc(title)}</h1></header><div class="phone-content">${content}</div></article>`
+}
+
+export func phoneView(state any, selected string) string {
+  if state.phase == 'lobby' {
+    const saved = state.own.fact ? '<p class="success">Факт сохранён. Его автор раскроется во время игры.</p>' : ''
+    return phoneShell('Новый год дома', 'Ваш семейный факт', `<form data-form="fact"><label>Напишите один факт о себе<textarea name="fact" maxlength="240" required>${esc(state.own.fact)}</textarea></label><p class="hint">${hints.join(' · ')}</p><button class="primary">Сохранить факт</button>${saved}</form>`)
+  }
+  if state.phase == 'finished' { return phoneShell('Новый год дома', 'С Новым годом!', allResults(state)) }
+  if state.phase == 'gameOver' { return phoneShell(games[state.game], 'Итоги игры', result(state)) }
+  const label = `${games[state.game]} · ${roundLabel(state)}`
+  if state.phase == 'revealed' {
+    const points = Number(state.reveal.own)
+    const won = points > 0 ? `<p class="success">Верно · +${points} ${points == 1 ? 'балл' : 'балла'}</p>` : ''
+    return phoneShell(label, state.reveal.heading, `${won}<p>${esc(state.reveal.detail)}</p>`)
+  }
+  if state.phase == 'closed' { return phoneShell(label, 'Ответы закрыты', '<p>Ждём раскрытия ответа.</p>') }
+  if state.ownAnswer != null {
+    const answer = state.ownAnswer
+    const choice = state.game == 1 ? [answer.title, answer.artist].filter(part => Boolean(part)).join(' · ')
+      : state.game == 0 ? state.players.find(p => p.id == answer.option)?.name : state.options[Number(answer.option)]
+    return phoneShell(label, 'Ответ принят', `<p>${esc(choice)}</p>${progress(state)}`)
+  }
+  if state.phase != 'open' {
+    return phoneShell(label, state.phase == 'listening' ? 'Слушаем' : 'Ждём ведущего', progress(state))
+  }
+  if state.game == 1 {
+    if state.eligible != true { return phoneShell(label, 'Отвечает капитан', `<p>${esc(state.teamNames[state.own.team])}</p>${progress(state)}`) }
+    const artist = state.tiebreak == true ? '' : '<label>Исполнитель<input name="artist" maxlength="100"></label>'
+    return phoneShell(label, 'Ваш ответ', `<form data-form="music"><label>Название песни<input name="title" maxlength="100"></label>${artist}<button class="primary">Отправить ответ</button></form>${progress(state)}`)
+  }
+  const choices = state.game == 0 ? state.players.map(p => ({ id: p.id, label: p.name })) : state.options.map((label, index) => ({ id: String(index), label }))
+  const controls = choices.map(item => `<button type="button" class="option" data-choice="${esc(item.id)}" aria-pressed="${item.id == selected}">${esc(item.label)}</button>`).join('')
+  return phoneShell(label, state.game == 0 ? 'Чья это история?' : 'Что было дальше?', `<div class="choices ${state.game == 0 ? 'names' : ''}">${controls}</div><button class="primary" data-click="answer" ${selected == '' ? 'disabled' : ''}>Отправить ответ</button>${progress(state)}`)
+}
+
+func grading(state any) string {
+  const grade = state.grading
+  if grade == null { return '' }
+  const correct = grade.key == null ? 'Мелодия ведущего' : `${esc(grade.key.title)} · ${esc(grade.key.artist)}`
+  const boxes = state.teamNames.map((name, team) => {
+    const vote = grade.answers[team]
+    const marks = grade.marks[team]
+    const artist = state.tiebreak == true ? '' : `<label><input type="checkbox" data-grade="artist" ${marks?.artist ? 'checked' : ''}> Исполнитель</label>`
+    return `<fieldset data-team-grade="${team}" ${vote == null ? 'disabled' : ''}><legend>${esc(name)}</legend><p>${vote == null ? 'Ответа нет' : `${esc(vote.title)} · ${esc(vote.artist)}`}</p><label><input type="checkbox" data-grade="title" ${marks?.title ? 'checked' : ''}> Название</label>${artist}</fieldset>`
+  }).join('')
+  return `<section class="judge"><p><strong>Правильный ответ</strong> ${correct}</p><div class="judge-grid">${boxes}</div></section>`
+}
+
+export func hostView(state any, joinLink string, screenLink string, effects bool, locked bool) string {
+  const tools = `<div class="controls"><a class="secondary" href="${esc(screenLink)}" target="_blank" rel="noopener">Экран для ТВ</a><button type="button" class="secondary" data-click="effects" aria-pressed="${effects}">Эффекты ${effects ? 'вкл.' : 'выкл.'}</button><button type="button" class="secondary" data-click="sound-test" ${!effects || state.phase == 'listening' ? 'disabled' : ''}>Проверить звук</button></div>`
+  const title = '<h1>Пульт ведущего</h1>'
+  if state.phase == 'lobby' {
+    const roster = state.players.map(p => `<li><span><strong>${esc(p.name)}</strong> · ${p.ready ? 'факт есть' : 'ждём факт'}</span><select data-team-member="${esc(p.id)}" aria-label="Команда для ${esc(p.name)}"><option value="0" ${p.team == 0 ? 'selected' : ''}>Мандарины</option><option value="1" ${p.team == 1 ? 'selected' : ''}>Снежки</option></select><button type="button" class="secondary" data-captain="${esc(p.id)}" ${state.captains[p.team] == p.id ? 'disabled' : ''}>${state.captains[p.team] == p.id ? 'Капитан' : 'Сделать капитаном'}</button></li>`).join('')
+    return `<div class="host-shell">${title}${tools}<div class="lobby-grid"><section class="panel join-panel"><h2>Вход в комнату</h2><img class="qr" src="${makeQR(joinLink)}" alt="QR для игроков"><button type="button" class="secondary" data-click="copy">Скопировать приглашение</button></section><section class="panel"><h2>${state.players.length} из 10 игроков</h2><p>Семейных фактов: ${state.factCount}</p><ul class="roster">${roster}</ul><div class="controls"><button type="button" class="secondary" data-click="settings">Настроить треки и фото</button><button type="button" class="primary" data-click="advance" ${state.factCount < 2 ? 'disabled' : ''}>Начать угадайку</button></div></section></div></div>`
+  }
+  if state.phase == 'finished' { return `<div class="host-shell">${title}${tools}${allResults(state)}<div class="action-row"><button type="button" class="primary" data-click="new-room">Новая комната</button></div></div>` }
+  const phase = state.phase
+  const button = phase == 'ready' ? state.game == 1 && state.tiebreak != true ? 'Включить отрывок' : 'Открыть ответы'
+    : phase == 'listening' ? 'Идёт отрывок' : phase == 'open' ? 'Закрыть ответы'
+    : phase == 'closed' ? state.game == 0 ? 'Показать автора' : state.game == 1 ? 'Показать результат' : 'Раскрыть историю'
+    : phase == 'revealed' ? 'Дальше' : state.game < 2 ? 'Следующая игра' : 'Завершить вечер'
+  const tie = phase == 'gameOver' && state.game == 1 && state.teams[0] == state.teams[1]
+    ? '<button type="button" class="secondary" data-click="tiebreak">Тай-брейк</button>' : ''
+  return `<div class="host-shell">${title}${tools}<section class="panel"><header class="control-row"><div><h2>${esc(games[state.game])}</h2><p>${phase == 'gameOver' ? 'Итоги игры' : esc(roundLabel(state))} · ответов ${state.submitted}</p></div>${progress(state)}</header>${state.prompt ? `<p class="host-prompt">${esc(state.prompt)}</p>` : ''}${phase == 'gameOver' ? result(state) : ''}${grading(state)}<div class="controls action-row">${tie}<button type="button" class="primary" data-click="advance" ${locked || phase == 'listening' ? 'disabled' : ''}>${esc(button)}</button></div></section></div>`
+}
+
+export func editorView(draft any, trackFiles any, photoFiles any) string {
+  const tracks = draft.tracks.map((track, i) => `<fieldset><legend>Трек ${i + 1}</legend><label>Название<input name="track-title-${i}" maxlength="100" value="${esc(track.title)}" required></label><label>Исполнитель<input name="track-artist-${i}" maxlength="100" value="${esc(track.artist)}" required></label><label>Отрывок с Макбука<input type="file" accept="audio/*" data-track-file="${i}"><small>${esc(trackFiles.get(i)?.name ?? 'Есть демонстрационная мелодия')}</small></label></fieldset>`).join('')
+  const photos = draft.photos.map((photo, i) => `<fieldset><legend>Кадр ${i + 1}</legend><label>Фото<input type="file" accept="image/jpeg,image/png,image/webp" data-photo-file="${i}"><small>${esc(photoFiles.get(i)?.name ?? (photo.media ? 'Фото загружено' : 'Есть демонстрационный кадр'))}</small></label><label>Вопрос<input name="photo-question-${i}" maxlength="180" value="${esc(photo.question)}" required></label>${photo.options.map((option, j) => `<label>Вариант ${j + 1}<input name="photo-option-${i}-${j}" maxlength="120" value="${esc(option)}" required></label>`).join('')}<label>Правильный вариант<select name="photo-answer-${i}">${[0, 1, 2].map(n => `<option value="${n}" ${photo.answer == n ? 'selected' : ''}>${n + 1}</option>`).join('')}</select></label><label>Продолжение истории<textarea name="photo-story-${i}" maxlength="800" required>${esc(photo.story)}</textarea></label></fieldset>`).join('')
+  return `<form data-form="settings"><header class="control-row"><h2 id="settings-title">Настройка игр</h2><button type="button" class="secondary" data-click="close-settings">Закрыть</button></header><p>Отрывки звучат с этого Макбука. Фото загружаются в комнату.</p><p data-editor-status role="status" hidden></p><details open><summary>Треки · ${draft.tracks.length} из 12</summary>${tracks}<div class="controls"><button type="button" class="secondary" data-click="add-track" ${draft.tracks.length >= 12 ? 'disabled' : ''}>Добавить трек</button><button type="button" class="secondary" data-click="remove-track" ${draft.tracks.length <= 1 ? 'disabled' : ''}>Убрать последний</button></div></details><details><summary>Фотоистории · ${draft.photos.length} из 5</summary>${photos}<div class="controls"><button type="button" class="secondary" data-click="add-photo" ${draft.photos.length >= 5 ? 'disabled' : ''}>Добавить историю</button><button type="button" class="secondary" data-click="remove-photo" ${draft.photos.length <= 1 ? 'disabled' : ''}>Убрать последнюю</button></div></details><button class="primary">Сохранить настройки</button></form>`
+}

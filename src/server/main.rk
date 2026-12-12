@@ -1,0 +1,10 @@
+import { handle } from './api.rk'
+
+const hostname '0.0.0.0' | '127.0.0.1' = Bun.env.HOST == '127.0.0.1' ? '127.0.0.1' : '0.0.0.0'
+const server = Bun.serve({
+  port: Number(Bun.env.PORT ?? '8080'),
+  hostname,
+  maxRequestBodySize: 8500000,
+  fetch: handle,
+})
+console.log(`Новогодние игры открыты на http://localhost:${server.port}`)

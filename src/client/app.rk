@@ -193,7 +193,7 @@ func render(force bool) {
     renderPhone()
   } else {
     const tvLink = state.connect != null ? links('tv', '', state.connect.screenToken) : ''
-    view.innerHTML = hostView(state, joinLink, tvLink, audio.enabled(), state.transition != null && now() < state.transition.end)
+    view.innerHTML = hostView(state, joinLink, tvLink, audio.enabled(), transitionAt != 0)
   }
   timer()
 }

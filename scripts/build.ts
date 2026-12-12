@@ -2,16 +2,26 @@ import { copyFile, readFile, rm, writeFile } from 'node:fs/promises';
 import { rook } from 'rooklang/bun';
 
 await rm('dist', { recursive: true, force: true });
-const frontend = await Bun.build({
-  entrypoints: ['src/client/index.html'],
-  outdir: 'dist',
-  target: 'browser',
-  publicPath: './',
-  external: ['./snow-webgl.js'],
-  plugins: [rook()],
-  define: { 'process.env.PARTY_API': JSON.stringify(Bun.env.PARTY_API ?? '') },
-});
-if (!frontend.success) throw new AggregateError(frontend.logs, 'Frontend build failed');
+async function buildFrontend(directory = '') {
+  const frontend = await Bun.build({
+    entrypoints: [`src/client/${directory}index.html`],
+    outdir: `dist/${directory}`,
+    target: 'browser',
+    publicPath: './',
+    external: ['./snow-webgl.js'],
+    plugins: [rook()],
+    define: { 'process.env.PARTY_API': JSON.stringify(Bun.env.PARTY_API ?? '') },
+  });
+  if (!frontend.success) throw new AggregateError(frontend.logs, `Frontend build failed for /${directory}`);
+  if (directory) {
+    const endpoint = Bun.env.PARTY_API ? new URL(Bun.env.PARTY_API).origin : '';
+    const policy = `default-src 'self'; base-uri 'none'; object-src 'none'; form-action 'none'; img-src 'self' blob:; connect-src 'self' ${endpoint}`;
+    const path = `dist/${directory}index.html`;
+    const content = await readFile(path, 'utf8');
+    await writeFile(path, content.replace('<head>', `<head>\n<meta http-equiv="Content-Security-Policy" content="${policy}">`));
+  }
+}
+await Promise.all([buildFrontend(), buildFrontend('answers/'), buildFrontend('solutions/')]);
 
 const snow = await Bun.build({
   entrypoints: ['design/snow-webgl.js'],

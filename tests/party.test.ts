@@ -2,6 +2,8 @@ import { expect, test } from 'bun:test';
 
 Bun.env.PARTY_DB = ':memory:';
 Bun.env.PARTY_HOST_KEY = '';
+Bun.env.PARTY_SOLUTIONS_PIN = '2468';
+Bun.env.PARTY_ANSWERS_KEY = 'ab'.repeat(18);
 const { handle } = await import('../src/server/api.rk');
 
 async function request(path: string, method = 'GET', token = '', data?: object, expected = 200) {
@@ -247,6 +249,54 @@ test('rooms saved before custom team names retain both original teams', async ()
   expect(snapshot(room, host, now).teamNames).toHaveLength(10);
   expect(() => action(room, host, { action: 'add-team' }, now, () => false)).toThrow('до десяти команд');
   expect(snapshot(createRoom(), host, now).teamNames).toEqual(['Мандарины', 'Снежки']);
+});
+
+test('guest letters and photos require an invitation to send and a PIN session to read', async () => {
+  const endpoint = 'http://localhost:8080/api';
+  const send = (path: string, method = 'GET', token = '', body?: BodyInit) => handle(new Request(endpoint + path, {
+    method,
+    headers: {
+      authorization: `Bearer ${token}`,
+      ...(typeof body === 'string' ? { 'content-type': 'application/json' } : {}),
+    },
+    body,
+  }));
+  const id = '1c'.repeat(18);
+  const fields = new FormData();
+  for (const [key, value] of Object.entries({ id, name: 'Тестовый гость', fact: 'Сделал пряничный домик', people: 'Мы с сестрой', scene: 'Ставили звезду', ending: 'Погас свет', song: 'Снежинка', artist: 'Лариса Долина' })) {
+    fields.set(key, value);
+  }
+  fields.set('photo', Bun.file('src/client/assets/album.jpg'), 'album.jpg');
+
+  expect((await send('/answers', 'POST', '', fields)).status).toBe(403);
+  expect((await send('/solutions')).status).toBe(401);
+  expect((await send(`/solutions/photos/${id}`)).status).toBe(401);
+  expect((await send('/solutions/login', 'POST', '', JSON.stringify({ pin: '0000' }))).status).toBe(403);
+  expect((await send('/answers', 'POST', Bun.env.PARTY_ANSWERS_KEY, fields)).status).toBe(201);
+  expect((await send('/answers', 'POST', Bun.env.PARTY_ANSWERS_KEY, fields)).status).toBe(200);
+  expect((await send('/solutions', 'GET', Bun.env.PARTY_ANSWERS_KEY)).status).toBe(401);
+  const login = await send('/solutions/login', 'POST', '', JSON.stringify({ pin: Bun.env.PARTY_SOLUTIONS_PIN }));
+  expect(login.status).toBe(200);
+  const { token, invite } = await login.json();
+  expect(invite).toBe(Bun.env.PARTY_ANSWERS_KEY);
+  const { answers } = await (await send('/solutions', 'GET', token)).json();
+  expect(answers).toHaveLength(1);
+  expect(answers[0]).toMatchObject({ name: 'Тестовый гость', ending: 'Погас свет', song: 'Снежинка' });
+  const photo = await send(`/solutions/photos/${id}`, 'GET', token);
+  expect([photo.status, photo.headers.get('content-type'), photo.headers.get('cache-control')]).toEqual([200, 'image/jpeg', 'no-store']);
+  expect((await photo.arrayBuffer()).byteLength).toBeGreaterThan(20);
+  expect((await send('/solutions/logout', 'POST', token)).status).toBe(200);
+  expect((await send(`/solutions/photos/${id}`, 'GET', token)).status).toBe(401);
+});
+
+test('repeated incorrect PINs are rate limited even when followed by a correct PIN', async () => {
+  const login = (pin: string) => handle(new Request('http://localhost:8080/api/solutions/login', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ pin }),
+  }));
+  for (let attempt = 0; attempt < 6; attempt++) expect((await login('0000')).status).toBe(403);
+  const refused = await login(Bun.env.PARTY_SOLUTIONS_PIN ?? '');
+  expect(refused.status).toBe(429);
+  expect(Number(refused.headers.get('retry-after'))).toBeGreaterThan(0);
 });
 
 test('build uses the installed Rook 1.0.0', async () => {

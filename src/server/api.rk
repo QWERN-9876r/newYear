@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs'
 import { dirname, resolve, sep } from 'node:path'
 import { networkInterfaces } from 'node:os'
 import { action, authenticate, createRoom, join, secret, snapshot, tick, Room } from './game.rk'
+import { createIntake } from './intake.rk'
 
 const databasePath = Bun.env.PARTY_DB ?? './data/party.sqlite'
 if databasePath != ':memory:' { mkdirSync(dirname(databasePath), { recursive: true }) }
@@ -66,10 +67,13 @@ func signature(data Uint8Array, mime string) bool {
   return false
 }
 
+const intake = createIntake(db, signature)
+
 async func dispatch(request Request, url URL) Response {
   const path = url.pathname
   const method = request.method
   const now = Date.now()
+  if path == '/api/answers' || path == '/api/solutions' || path.startsWith('/api/solutions/') { return await intake(request, path) }
   if path == '/api/health' && method == 'GET' { return reply({ ok: true }, 200) }
   if path == '/api/rooms' && method == 'POST' {
     const input = await body(request)
@@ -151,7 +155,11 @@ export async func handle(request Request) Response {
     if request.method != 'GET' && request.method != 'HEAD' { return problem('Метод недоступен.', 405) }
     const decoded, decodeError = try decodeURIComponent(url.pathname)
     if decodeError != null { return problem('Адрес повреждён.', 400) }
-    const name = decoded == '/' ? '/index.html' : decoded
+    if ['/answers', '/solutions'].includes(decoded) {
+      url.pathname = `${decoded}/`
+      return Response.redirect(url, 308)
+    }
+    const name = decoded.endsWith('/') ? `${decoded}index.html` : decoded
     const file = resolve(publicRoot, `.${name}`)
     if !file.startsWith(publicRoot + sep) { return problem('Файл не найден.', 404) }
     const asset = Bun.file(file)

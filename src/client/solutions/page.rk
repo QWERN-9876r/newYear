@@ -1,0 +1,138 @@
+import { intakeRequest } from '../intake-api.rk'
+
+const login = document.getElementById('solutions-login') as HTMLFormElement
+const pinInput = login.querySelector('input') as HTMLInputElement
+const loginButton = login.querySelector('button') as HTMLButtonElement
+const status = document.getElementById('solutions-status') as HTMLElement
+const inbox = document.getElementById('solutions-inbox') as HTMLElement
+const title = document.getElementById('solutions-count') as HTMLElement
+const list = document.getElementById('solutions-list') as HTMLElement
+const empty = document.getElementById('solutions-empty') as HTMLElement
+const card = document.getElementById('solution-card') as HTMLTemplateElement
+const refreshButton = document.getElementById('solutions-refresh') as HTMLButtonElement
+const dateFormat = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'medium', timeStyle: 'short' })
+const imageUrls string[] = []
+let session = ''
+let guestLink = ''
+
+func message(value string) {
+  status.textContent = value
+  status.hidden = value == ''
+}
+
+func resetList() {
+  list.replaceChildren()
+  imageUrls.forEach(url => URL.revokeObjectURL(url))
+  imageUrls.length = 0
+  empty.hidden = true
+}
+
+func lock() {
+  session = ''
+  guestLink = ''
+  resetList()
+  inbox.hidden = true
+  login.hidden = false
+  pinInput.focus()
+}
+
+func cardFor(answer any) DocumentFragment {
+  const node = card.content.cloneNode(true) as DocumentFragment
+  node.querySelectorAll<HTMLElement>('[data-answer]').forEach(field => {
+    const key = field.dataset.answer ?? ''
+    field.textContent = key == 'song' && answer.artist ? `${answer.song} · ${answer.artist}` : String(answer[key] ?? '')
+  })
+  const date = new Date(answer.created)
+  const time = node.querySelector('time') as HTMLTimeElement
+  time.dateTime = date.toISOString()
+  time.textContent = dateFormat.format(date)
+  return node
+}
+
+async func loadAnswers() {
+  const token = session
+  refreshButton.disabled = true
+  message('Загружаем ответы…')
+  try {
+    const response = await intakeRequest('/solutions', { headers: { authorization: `Bearer ${token}` } })
+    const result any = await response.json()
+    if session != token { return }
+    resetList()
+    title.textContent = `Ответы гостей (${result.answers.length})`
+    empty.hidden = result.answers.length > 0
+    const photos = result.answers.map(answer => {
+      const node = cardFor(answer)
+      const image = node.querySelector('img') as HTMLImageElement
+      const link = node.querySelector('a') as HTMLAnchorElement
+      list.append(node)
+      return { answer, image, link }
+    })
+    message('')
+    let failed = false
+    for let i = 0; i < photos.length; i++ {
+      if session != token { return }
+      const item = photos[i]
+      try {
+        const response = await intakeRequest(`/solutions/photos/${item.answer.id}`, { headers: { authorization: `Bearer ${token}` } })
+        const blob = await response.blob()
+        if session != token { return }
+        const url = URL.createObjectURL(blob)
+        imageUrls.push(url)
+        item.image.src = url
+        item.image.hidden = false
+        item.link.href = url
+        const extension = blob.type == 'image/png' ? 'png' : blob.type == 'image/webp' ? 'webp' : 'jpg'
+        item.link.download = `фото-${item.answer.name}.${extension}`
+        item.link.hidden = false
+      } catch failure {
+        if failure instanceof Error && failure.cause == 401 { throw failure }
+        failed = true
+      }
+    }
+    if failed && session == token { message('Некоторые фото не загрузились. Нажмите «Обновить», чтобы попробовать снова.') }
+  } catch failure {
+    if session != token { return }
+    if failure instanceof Error && failure.cause == 401 { lock() }
+    message(failure instanceof Error ? failure.message : 'Не удалось загрузить ответы.')
+  } finally { if session == token || session == '' { refreshButton.disabled = false } }
+}
+
+login.addEventListener('submit', async event => {
+  event.preventDefault()
+  if loginButton.disabled { return }
+  loginButton.disabled = true
+  message('Проверяем PIN…')
+  try {
+    const response = await intakeRequest('/solutions/login', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ pin: pinInput.value }),
+    })
+    const access any = await response.json()
+    session = access.token
+    const link = new URL('../answers/', location.href)
+    link.hash = new URLSearchParams({ invite: access.invite }).toString()
+    guestLink = link.href
+    login.reset()
+    login.hidden = true
+    inbox.hidden = false
+    title.focus()
+    await loadAnswers()
+  } catch failure {
+    pinInput.select()
+    message(failure instanceof Error ? failure.message : 'Не удалось открыть ответы.')
+  } finally { loginButton.disabled = false }
+})
+
+refreshButton.addEventListener('click', () => { if session != '' && !refreshButton.disabled { loadAnswers() } })
+document.getElementById('solutions-invite')?.addEventListener('click', async () => {
+  if guestLink == '' { return }
+  try {
+    await navigator.clipboard.writeText(guestLink)
+    message('Ссылка скопирована.')
+  } catch { window.prompt('Скопируйте ссылку для гостей', guestLink) }
+})
+document.getElementById('solutions-logout')?.addEventListener('click', () => {
+  const token = session
+  lock()
+  message('')
+  intakeRequest('/solutions/logout', { method: 'POST', headers: { authorization: `Bearer ${token}` } }).catch(() => {})
+})

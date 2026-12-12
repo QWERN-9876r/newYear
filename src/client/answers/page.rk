@@ -1,0 +1,97 @@
+import { intakeRequest } from '../intake-api.rk'
+import { playEnvelope } from './envelope.rk'
+
+const form = document.getElementById('guest-form') as HTMLFormElement
+const pick = document.getElementById('guest-photo') as HTMLInputElement
+const preview = document.getElementById('photo-preview') as HTMLImageElement
+const status = document.getElementById('guest-status') as HTMLElement
+const submit = document.getElementById('guest-submit') as HTMLButtonElement
+const delivery = document.getElementById('delivery') as HTMLElement
+const canvas = document.getElementById('delivery-canvas') as HTMLCanvasElement
+const receipt = document.getElementById('guest-receipt') as HTMLElement
+const invite = new URLSearchParams(location.hash.slice(1)).get('invite') ?? ''
+const id = Array.from(crypto.getRandomValues(new Uint8Array(18)), byte => byte.toString(16).padStart(2, '0')).join('')
+let previewUrl = ''
+let sending = false
+
+func message(value string) {
+  status.textContent = value
+  status.hidden = value == ''
+}
+
+pick.addEventListener('change', () => {
+  if previewUrl != '' { URL.revokeObjectURL(previewUrl) }
+  preview.hidden = true
+  const file = pick.files?.[0]
+  if file == null { return }
+  previewUrl = URL.createObjectURL(file)
+  preview.src = previewUrl
+  preview.hidden = false
+})
+preview.addEventListener('error', () => { preview.hidden = true })
+
+async func preparePhoto(file File) Blob {
+  if file.size > 30 * 1024 * 1024 { throw new Error('Выберите фото размером до 30 МБ.') }
+  const image = new Image()
+  const url = URL.createObjectURL(file)
+  try {
+    image.src = url
+    await image.decode()
+    const scale = Math.min(1, 1800 / Math.max(image.naturalWidth, image.naturalHeight))
+    const surface = document.createElement('canvas')
+    surface.width = Math.max(1, Math.round(image.naturalWidth * scale))
+    surface.height = Math.max(1, Math.round(image.naturalHeight * scale))
+    const context = surface.getContext('2d')
+    if context == null { throw new Error('Изображение недоступно.') }
+    context.fillStyle = '#ffffff'
+    context.fillRect(0, 0, surface.width, surface.height)
+    context.drawImage(image, 0, 0, surface.width, surface.height)
+    return await new Promise((resolve, reject) => {
+      surface.toBlob(blob => { if blob == null { reject(new Error('Фото недоступно.')) } else { resolve(blob) } }, 'image/jpeg', .88)
+    })
+  } catch {
+    throw new Error('Браузер не смог открыть фото. Попробуйте JPEG, PNG или WebP.')
+  } finally { URL.revokeObjectURL(url) }
+}
+
+async func showReceipt() {
+  form.hidden = true
+  if !matchMedia('(prefers-reduced-motion: reduce)').matches {
+    delivery.hidden = false
+    const rendered = await playEnvelope(canvas).catch(() => false)
+    if !rendered {
+      canvas.hidden = true
+      delivery.dataset.fallback = ''
+      await new Promise(resolve => { window.setTimeout(resolve, 1650) })
+    }
+    delivery.hidden = true
+  }
+  receipt.hidden = false
+  receipt.querySelector<HTMLElement>('h2')?.focus()
+}
+
+if !/^[a-f0-9]{36}$/.test(invite) {
+  message('Для отправки откройте ссылку из приглашения ведущего.')
+  submit.disabled = true
+}
+
+form.addEventListener('submit', async event => {
+  event.preventDefault()
+  const file = pick.files?.[0]
+  if file == null || sending || submit.disabled { return }
+  sending = true
+  const fields = new FormData(form)
+  submit.disabled = true
+  message('Готовим фото к отправке…')
+  try {
+    fields.set('id', id)
+    fields.set('photo', await preparePhoto(file), 'photo.jpg')
+    message('Отправляем письмо…')
+    await intakeRequest('/answers', { method: 'POST', headers: { authorization: `Bearer ${invite}` }, body: fields })
+    if previewUrl != '' { URL.revokeObjectURL(previewUrl) }
+    await showReceipt()
+  } catch failure {
+    message(failure instanceof Error ? failure.message : 'Не удалось отправить письмо. Попробуйте ещё раз.')
+    submit.disabled = false
+  } finally { sending = false }
+})

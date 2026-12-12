@@ -1,0 +1,19 @@
+const published = location.hostname.endsWith('.github.io')
+const api = published ? process.env.PARTY_API ?? '' : location.origin
+
+export async func intakeRequest(path string, options RequestInit) Response {
+  if api == '' { throw new Error('Сервер анкеты пока недоступен.') }
+  const controller = new AbortController()
+  const timeout = window.setTimeout(() => controller.abort(), 30000)
+  try {
+    const response = await fetch(`${api}/api${path}`, { ...options, signal: controller.signal, redirect: 'error' })
+    if !response.ok {
+      const body any = await response.json().catch(() => null)
+      throw Object.assign(new Error(body?.error ?? 'Сервер не ответил. Попробуйте ещё раз.'), { cause: response.status })
+    }
+    return response
+  } catch failure {
+    if failure instanceof TypeError || controller.signal.aborted { throw new Error('Связь с сервером прервалась. Попробуйте ещё раз.') }
+    throw failure
+  } finally { clearTimeout(timeout) }
+}

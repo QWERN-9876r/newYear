@@ -1,0 +1,141 @@
+import { timingSafeEqual } from 'node:crypto'
+import { secret } from './game.rk'
+
+const photoLimit = 6 * 1024 * 1024
+const pinWindow = 10 * 60 * 1000
+const pinAttempts = 6
+const sessionDuration = 45 * 60 * 1000
+
+func reply(payload any, status number, extra { [string]: string }) Response {
+  return Response.json(payload, { status, headers: { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', ...extra } })
+}
+
+func problem(message string, status number) Response { return reply({ error: message }, status, {}) }
+
+func matches(value string, expected string) bool {
+  const provided = Buffer.from(value)
+  const known = Buffer.from(expected)
+  return provided.length == known.length && timingSafeEqual(provided, known)
+}
+
+func bearer(request Request) string {
+  const authorization = request.headers.get('authorization') ?? ''
+  return authorization.startsWith('Bearer ') ? authorization.slice(7) : ''
+}
+
+func field(form FormData, key string, label string, limit number, required bool) string {
+  const entry = form.get(key)
+  const value = typeof entry == 'string' ? entry.trim() : ''
+  if value.length > limit || (required && value == '') {
+    throw Object.assign(new Error(`Проверьте поле «${label}» (до ${limit} символов).`), { cause: 'intake-input' })
+  }
+  return value
+}
+
+export func createIntake(db any, signature func(Uint8Array, string) bool) func(Request, string) Promise<Response> {
+  const pin = Bun.env.PARTY_SOLUTIONS_PIN ?? ''
+  const invite = Bun.env.PARTY_ANSWERS_KEY ?? ''
+  const enabled = /^\d{4}$/.test(pin) && /^[a-f0-9]{36}$/.test(invite)
+  const sessions Map<string, number> = new Map()
+
+  db.run('CREATE TABLE IF NOT EXISTS guest_submissions (id TEXT PRIMARY KEY, created INTEGER NOT NULL, payload TEXT NOT NULL, mime TEXT NOT NULL, photo BLOB NOT NULL)')
+  db.run('CREATE TABLE IF NOT EXISTS guest_pin_lock (slot INTEGER PRIMARY KEY, failures INTEGER NOT NULL, expires INTEGER NOT NULL)')
+  const getLock = db.query('SELECT failures, expires FROM guest_pin_lock WHERE slot = 1')
+  const saveLock = db.query('INSERT OR REPLACE INTO guest_pin_lock (slot, failures, expires) VALUES (1, ?, ?)')
+  const clearLock = db.query('DELETE FROM guest_pin_lock WHERE slot = 1')
+  const find = db.query('SELECT id FROM guest_submissions WHERE id = ?')
+  const count = db.query('SELECT COUNT(*) AS count FROM guest_submissions')
+  const insert = db.query('INSERT INTO guest_submissions (id, created, payload, mime, photo) VALUES (?, ?, ?, ?, ?)')
+  const list = db.query('SELECT id, created, payload FROM guest_submissions ORDER BY created DESC, id DESC')
+  const photoById = db.query('SELECT mime, photo FROM guest_submissions WHERE id = ?')
+
+  async func submit(request Request) Response {
+    if !matches(bearer(request), invite) { return problem('Откройте ссылку на анкету из приглашения.', 403) }
+    if !(request.headers.get('content-type') ?? '').startsWith('multipart/form-data;') { return problem('Отправьте ответы через анкету.', 415) }
+    const form = await request.formData()
+    const id = form.get('id')
+    if typeof id != 'string' || !/^[a-f0-9]{36}$/.test(id) { return problem('Обновите страницу анкеты и повторите отправку.', 400) }
+    if find.get(id) != null { return reply({ ok: true }, 200, {}) }
+    const answers = {
+      name: field(form, 'name', 'Ваше имя', 32, true),
+      fact: field(form, 'fact', 'Факт или история', 480, true),
+      people: field(form, 'people', 'Кто на фото', 160, true),
+      scene: field(form, 'scene', 'Что происходило', 480, true),
+      ending: field(form, 'ending', 'Чем закончилось', 800, true),
+      song: field(form, 'song', 'Название песни', 120, true),
+      artist: field(form, 'artist', 'Исполнитель', 120, false),
+    }
+    const photo = form.get('photo')
+    if !(photo instanceof File) || !['image/jpeg', 'image/png', 'image/webp'].includes(photo.type) {
+      return problem('Добавьте одну фотографию в формате JPEG, PNG или WebP.', 415)
+    }
+    if photo.size < 20 || photo.size > photoLimit { return problem('Выберите фотографию до 6 МБ.', 413) }
+    const bytes = new Uint8Array(await photo.arrayBuffer())
+    if !signature(bytes, photo.type) { return problem('Файл фотографии повреждён.', 400) }
+    if find.get(id) != null { return reply({ ok: true }, 200, {}) }
+    if count.get().count >= 60 { return problem('Приём ответов завершён. Свяжитесь с ведущим.', 409) }
+    insert.run(id, Date.now(), JSON.stringify(answers), photo.type, bytes)
+    return reply({ ok: true }, 201, {})
+  }
+
+  async func login(request Request) Response {
+    const content = await request.text()
+    if content.length > 128 { return problem('Введите четырёхзначный PIN.', 400) }
+    const form any = JSON.parse(content)
+    const value = form?.pin
+    if typeof value != 'string' || !/^\d{4}$/.test(value) { return problem('Введите четырёхзначный PIN.', 400) }
+    const now = Date.now()
+    const lock = getLock.get()
+    const expires = lock != null && lock.expires > now ? Number(lock.expires) : now + pinWindow
+    const failures = lock != null && lock.expires > now ? Number(lock.failures) : 0
+    if failures >= pinAttempts {
+      const minutes = Math.ceil((expires - now) / 60000)
+      return reply({ error: `Слишком много попыток. Повторите через ${minutes} мин.` }, 429, { 'retry-after': String(Math.ceil((expires - now) / 1000)) })
+    }
+    if !matches(value, pin) {
+      saveLock.run(failures + 1, expires)
+      return problem('Неверный PIN.', 403)
+    }
+    clearLock.run()
+    sessions.forEach((until, token) => { if until <= now { sessions.delete(token) } })
+    const token = secret()
+    sessions.set(token, now + sessionDuration)
+    return reply({ token, invite }, 200, {})
+  }
+
+  async func dispatch(request Request, path string) Response {
+    if !enabled { return problem('Анкета пока недоступна.', 503) }
+    try {
+      if path == '/api/answers' && request.method == 'POST' { return await submit(request) }
+      if path == '/api/solutions/login' && request.method == 'POST' { return await login(request) }
+      const token = bearer(request)
+      if (sessions.get(token) ?? 0) <= Date.now() {
+        sessions.delete(token)
+        return problem('Введите PIN, чтобы открыть ответы.', 401)
+      }
+      if path == '/api/solutions/logout' && request.method == 'POST' {
+        sessions.delete(token)
+        return reply({ ok: true }, 200, {})
+      }
+      if path == '/api/solutions' && request.method == 'GET' {
+        const answers = list.all().map(row => {
+          const fields any = JSON.parse(row.payload)
+          return { id: row.id, created: row.created, ...fields }
+        })
+        return reply({ answers }, 200, {})
+      }
+      const match = path.match(/^\/api\/solutions\/photos\/([a-f0-9]{36})$/)
+      if match != null && request.method == 'GET' {
+        const photo = photoById.get(match[1])
+        if photo == null { return problem('Фотография не найдена.', 404) }
+        return new Response(photo.photo, { headers: { 'content-type': photo.mime, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'cross-origin-resource-policy': 'same-origin' } })
+      }
+      return problem('Такого адреса нет.', 404)
+    } catch failure {
+      if failure instanceof Error && failure.cause == 'intake-input' { return problem(failure.message, 400) }
+      if failure instanceof SyntaxError { return problem('Проверьте данные и повторите отправку.', 400) }
+      return problem('Не удалось обработать запрос. Попробуйте ещё раз.', 500)
+    }
+  }
+  return dispatch
+}

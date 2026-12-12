@@ -464,7 +464,11 @@ document.addEventListener('submit', event => {
   const form = event.target as HTMLFormElement
   if form.dataset.form == null { return }
   event.preventDefault()
-  run(() => submit(form))
+  const pending = form.dataset.form == 'add-test-player' ? form.querySelector<HTMLButtonElement>('button[type="submit"]') : null
+  if pending != null { pending.disabled = true }
+  run(() => submit(form)).finally(() => {
+    if pending != null { pending.disabled = false }
+  })
 })
 testDialog.addEventListener('close', () => {
   view.querySelector<HTMLElement>('[data-click="test-players"]')?.focus()

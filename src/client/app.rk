@@ -230,7 +230,7 @@ func showAward(label string, rows any[]) {
 }
 
 func vibrate() bool {
-  try { return navigator.vibrate?.([140, 80, 160]) == true } catch { return false }
+  try { return navigator.vibrate?.(500) == true } catch { return false }
 }
 
 func revealEffects() {
@@ -435,10 +435,12 @@ async func click(button HTMLElement) {
   case 'tiebreak': await send({ action: 'tiebreak' })
   case 'add-team': await send({ action: 'add-team' })
   case 'vibration-test':
+    const accepted = vibrate()
     const result = navigator.vibrate == null ? 'В этом браузере веб-вибрация недоступна.'
-      : vibrate() ? 'Браузер принял запрос на вибрацию.' : 'Браузер отклонил запрос на вибрацию.'
-    const hint = navigator.userAgent.includes('Android') ? ' Если импульса нет, переключите телефон в режим «Вибрация» или «Звук».' : ''
-    message(result + hint, 7000)
+      : accepted ? 'Запрошен импульс на полсекунды.' : 'Браузер отклонил запрос на вибрацию.'
+    const hint = accepted && navigator.userAgent.includes('Android')
+      ? ' Если импульса нет, проверьте интенсивность отклика на касание и режим энергосбережения.' : ''
+    message(result + hint, 8000)
   case 'effects': audio.toggle(); render(true)
   case 'sound-test': audio.test()
   case 'new-room':

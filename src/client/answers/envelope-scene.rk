@@ -1,0 +1,225 @@
+export const envelopeScene = `
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+uniform vec2 uSize;
+uniform float uTime;
+
+const float PI = 3.14159265;
+const float LAUNCH = 2.82;
+const float FLIGHT_DURATION = 1.53;
+const vec3 GOLD = vec3(0.84, 0.56, 0.26);
+const vec3 CREAM = vec3(0.99, 0.93, 0.75);
+const vec2 ENVELOPE_CENTER = vec2(0.0, -0.13);
+const vec2 ENVELOPE_HALF = vec2(0.68, 0.29);
+
+float cross2(vec2 a, vec2 b) { return a.x * b.y - a.y * b.x; }
+float triangle(vec2 p, vec2 a, vec2 b, vec2 c) {
+  float direction = cross2(b - a, c - a) < 0.0 ? -1.0 : 1.0;
+  vec3 edges = direction * vec3(cross2(b - a, p - a), cross2(c - b, p - b), cross2(a - c, p - c));
+  return smoothstep(-0.003, 0.003, min(min(edges.x, edges.y), edges.z));
+}
+float roundedBox(vec2 p, vec2 halfSize, float radius) {
+  vec2 q = abs(p) - halfSize + radius;
+  float distanceToEdge = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius;
+  return 1.0 - smoothstep(-0.003, 0.003, distanceToEdge);
+}
+float disc(vec2 p, float radius) { return 1.0 - smoothstep(radius - 0.004, radius + 0.004, length(p)); }
+vec2 rotate(vec2 p, float angle) {
+  float s = sin(angle), c = cos(angle);
+  return mat2(c, s, -s, c) * p;
+}
+float snowflake(vec2 p, float radius) {
+  vec2 bar = vec2(0.004, radius);
+  return min(1.0, roundedBox(p, bar, 0.003)
+    + roundedBox(rotate(p, 1.047), bar, 0.003)
+    + roundedBox(rotate(p, -1.047), bar, 0.003));
+}
+
+vec3 snowySky(vec2 p, vec2 frame, float time) {
+  vec3 color = mix(vec3(0.018, 0.10, 0.103), vec3(0.074, 0.31, 0.24), exp(-1.7 * dot(p, p)));
+  for (int i = 0; i < 19; i++) {
+    float index = float(i) + 1.0;
+    vec2 star = vec2(fract(sin(index * 24.17) * 331.3), fract(sin(index * 7.41) * 87.6 + time * 0.034));
+    star = (2.0 * star - 1.0) * frame;
+    float glow = (0.28 + 0.16 * sin(time * 2.1 + index)) * disc(p - star, 0.006 + 0.005 * fract(index * 0.27));
+    color = mix(color, vec3(0.94, 0.88, 0.66), glow);
+  }
+  return color;
+}
+
+vec3 envelopeFolds(vec3 color, vec2 p, float fold) {
+  vec2 upperLeft = vec2(-0.68, 0.16);
+  vec2 upperRight = vec2(0.68, 0.16);
+  vec2 lowerLeft = vec2(-0.68, -0.42);
+  vec2 lowerRight = vec2(0.68, -0.42);
+  vec2 crease = vec2(0.0, -0.24);
+  vec2 flapTip = vec2(0.01 * sin(fold * PI), mix(0.60, -0.27, fold));
+  color = mix(color, vec3(0.96, 0.75, 0.43), triangle(p, upperLeft, lowerLeft, crease));
+  color = mix(color, vec3(0.91, 0.67, 0.36), triangle(p, crease, lowerRight, upperRight));
+  color = mix(color, vec3(0.98, 0.80, 0.53), triangle(p, lowerLeft, lowerRight, vec2(0.0, 0.075)));
+  return mix(color, mix(GOLD, vec3(0.98, 0.84, 0.57), fold), triangle(p, upperLeft, upperRight, flapTip) * step(0.5, fold));
+}
+
+vec3 waxSeal(vec3 color, vec2 p, float stamp) {
+  vec2 seal = p - vec2(0.0, -0.235);
+  color = mix(color, vec3(0.65, 0.15, 0.14), disc(seal, 0.079 * stamp) * stamp);
+  float ring = disc(seal, 0.061 * stamp) - disc(seal, 0.054 * stamp);
+  color = mix(color, vec3(0.94, 0.45, 0.26), stamp * ring);
+  return mix(color, vec3(1.0, 0.82, 0.54), snowflake(seal, 0.039) * stamp);
+}
+
+vec3 packLetter(vec3 color, vec2 p, float time) {
+  float packing = smoothstep(0.65, 1.57, time);
+  float fold = smoothstep(1.60, 2.19, time);
+  float stamp = smoothstep(2.19, 2.39, time);
+  float press = smoothstep(2.19, 2.25, time) * (1.0 - smoothstep(2.26, 2.44, time));
+  p.y = (p.y - ENVELOPE_CENTER.y) * (1.0 + 0.12 * press) + ENVELOPE_CENTER.y;
+  vec2 openTip = vec2(0.01 * sin(fold * PI), mix(0.60, -0.27, fold));
+  float backFlap = triangle(p, vec2(-0.68, 0.16), vec2(0.68, 0.16), openTip);
+  color = mix(color, GOLD, backFlap * (1.0 - step(0.5, fold)));
+  color = mix(color, vec3(0.84, 0.60, 0.32), roundedBox(p - ENVELOPE_CENTER, ENVELOPE_HALF, 0.035));
+
+  vec2 sheet = rotate(p - vec2(-0.06 * (1.0 - packing), mix(0.49, -0.26, packing)), 0.06 * (1.0 - packing));
+  float paper = roundedBox(sheet, vec2(0.51, 0.31), 0.025) * step(-0.36, p.y);
+  float border = roundedBox(sheet, vec2(0.48, 0.28), 0.014);
+  vec3 paperColor = mix(vec3(0.71, 0.20, 0.17), CREAM, border);
+  float title = roundedBox(sheet - vec2(-0.18, 0.15), vec2(0.21, 0.014), 0.008);
+  float lines = roundedBox(sheet - vec2(-0.03, 0.05), vec2(0.35, 0.006), 0.005);
+  lines += roundedBox(sheet - vec2(-0.09, -0.02), vec2(0.29, 0.006), 0.005);
+  lines += roundedBox(sheet - vec2(-0.17, -0.09), vec2(0.21, 0.006), 0.005);
+  paperColor = mix(paperColor, vec3(0.10, 0.32, 0.23), title + 0.47 * lines);
+  color = mix(color, paperColor, paper);
+  return waxSeal(envelopeFolds(color, p, fold), p, stamp);
+}
+
+vec3 addressSide(vec2 p) {
+  vec3 color = mix(vec3(0.86, 0.67, 0.45), CREAM, smoothstep(-0.30, 0.25, p.y));
+  float stripes = 1.0 - roundedBox(p, ENVELOPE_HALF - vec2(0.028), 0.019);
+  vec3 stripe = mix(vec3(0.63, 0.17, 0.16), vec3(0.11, 0.34, 0.27), step(0.5, fract((p.x + p.y) * 9.0)));
+  color = mix(color, stripe, 0.86 * stripes);
+  vec2 stamp = p - vec2(0.46, 0.13);
+  color = mix(color, vec3(0.96, 0.88, 0.66), roundedBox(stamp, vec2(0.113, 0.103), 0.012));
+  color = mix(color, vec3(0.64, 0.17, 0.16), roundedBox(stamp, vec2(0.099, 0.088), 0.004));
+  color = mix(color, CREAM, snowflake(stamp, 0.059));
+  float marks = roundedBox(p - vec2(-0.19, 0.04), vec2(0.23, 0.009), 0.007);
+  marks += roundedBox(p - vec2(-0.12, -0.04), vec2(0.30, 0.008), 0.006);
+  marks += roundedBox(p - vec2(-0.22, -0.11), vec2(0.20, 0.008), 0.006);
+  return mix(color, vec3(0.23, 0.37, 0.26), 0.66 * marks);
+}
+
+mat3 envelopeRotation(vec3 angles) {
+  vec3 s = sin(angles), c = cos(angles);
+  mat3 pitch = mat3(1.0, 0.0, 0.0, 0.0, c.x, s.x, 0.0, -s.x, c.x);
+  mat3 yaw = mat3(c.y, 0.0, -s.y, 0.0, 1.0, 0.0, s.y, 0.0, c.y);
+  mat3 roll = mat3(c.z, s.z, 0.0, -s.z, c.z, 0.0, 0.0, 0.0, 1.0);
+  return roll * yaw * pitch;
+}
+vec3 localVector(mat3 rotation, vec3 vector) {
+  return vec3(dot(rotation[0], vector), dot(rotation[1], vector), dot(rotation[2], vector));
+}
+float progressAt(float time) { return clamp((time - LAUNCH) / FLIGHT_DURATION, 0.0, 1.0); }
+float acceleration(float u) { return u * u * (2.4 - 1.4 * u); }
+float crouchAt(float time) { return sin(PI * clamp((time - 2.44) / (LAUNCH - 2.44), 0.0, 1.0)); }
+
+vec2 flightCenter(float time, vec2 frame) {
+  float u = acceleration(progressAt(time));
+  float v = 1.0 - u;
+  vec2 dip = -vec2(0.13, 0.13) * crouchAt(time);
+  vec2 lift = vec2(-0.25, -0.14);
+  vec2 turn = vec2(frame.x * 0.38, frame.y * 0.82);
+  vec2 exitPoint = frame * vec2(1.31, 1.12);
+  return dip + 3.0 * v * v * u * lift + 3.0 * v * u * u * turn + u * u * u * exitPoint;
+}
+
+vec3 windTrail(vec3 color, vec2 p, vec2 frame, float time) {
+  if (time < LAUNCH + 0.05) return color;
+  float glow = 0.0;
+  for (int i = 0; i < 15; i++) {
+    float index = float(i) + 1.0;
+    float tail = fract(index * 0.618);
+    float age = 0.06 + tail * 0.44;
+    float birth = time - age;
+    float speed = smoothstep(LAUNCH + 0.09, LAUNCH + 0.64, birth);
+    vec2 origin = flightCenter(birth, frame);
+    vec2 drift = age * vec2(-0.26 + 0.43 * sin(index * 11.9 + age * 8.0), -0.15 + 0.40 * cos(index * 7.7));
+    vec2 delta = p - origin - drift;
+    float fade = speed * (1.0 - tail * 0.9) * (1.0 - smoothstep(4.38, 4.63, time));
+    float flake = disc(delta, 0.008 + 0.007 * tail);
+    float streak = disc(rotate(delta, -0.63) * vec2(0.26, 1.0), 0.0045 + 0.004 * tail);
+    glow += fade * max(flake, 0.50 * streak);
+  }
+  return mix(color, vec3(1.0, 0.84, 0.55), min(1.0, glow));
+}
+
+vec3 flyLetter(vec3 background, vec2 p, vec2 frame, float time) {
+  float u = progressAt(time);
+  float dip = crouchAt(time);
+  float turn = smoothstep(0.17, 0.70, u);
+  float flutter = sin(u * 29.0) * sin(PI * u);
+  vec3 angles = vec3(0.22 * dip - 0.59 * sin(PI * u) + 0.10 * flutter,
+    -0.32 * dip + PI * turn + 0.17 * flutter,
+    -0.18 * dip + 0.53 * sin(PI * u) + 0.23 * u);
+  mat3 rotation = envelopeRotation(angles);
+  float focal = 3.55;
+  float depth = focal + 3.4 * acceleration(u);
+  vec2 center = flightCenter(time, frame);
+  vec3 eye = localVector(rotation, vec3(-center * depth / focal, depth));
+  vec3 ray = localVector(rotation, vec3(p, -focal));
+
+  // Intersect a shallow paper volume. Even edge-on, the stacked paper layers are visible.
+  vec3 halfSize = vec3(ENVELOPE_HALF, 0.026);
+  vec3 from = eye - vec3(ENVELOPE_CENTER, 0.0);
+  vec3 safeRay = (step(vec3(0.0), ray) * 2.0 - 1.0) * max(abs(ray), vec3(0.001));
+  vec3 a = (-halfSize - from) / safeRay;
+  vec3 b = (halfSize - from) / safeRay;
+  vec3 near = min(a, b), far = max(a, b);
+  float enter = max(max(near.x, near.y), near.z);
+  if (enter > min(min(far.x, far.y), far.z) || enter <= 0.0) return background;
+  vec3 surface = from + safeRay * enter;
+  vec3 normal;
+  vec3 paper;
+  float coverage = 1.0;
+  if (enter == near.z) {
+    normal = vec3(0.0, 0.0, sign(surface.z));
+    vec2 face = surface.xy;
+    face.y += 0.028 * flutter * sin(face.x * 3.6);
+    coverage = roundedBox(face, ENVELOPE_HALF, 0.023);
+    if (surface.z > 0.0) {
+      vec2 waxSide = face + ENVELOPE_CENTER;
+      paper = waxSeal(envelopeFolds(vec3(0.84, 0.60, 0.32), waxSide, 1.0), waxSide, 1.0);
+    } else {
+      paper = addressSide(vec2(-face.x, face.y));
+    }
+  } else {
+    normal = enter == near.x ? vec3(sign(surface.x), 0.0, 0.0) : vec3(0.0, sign(surface.y), 0.0);
+    float layers = smoothstep(0.20, 0.83, fract((surface.z + 0.029) * 64.0));
+    paper = mix(vec3(0.56, 0.30, 0.13), vec3(0.98, 0.81, 0.49), layers);
+  }
+  vec3 light = normalize(vec3(-0.25, 0.70, 0.88));
+  float brightness = 0.83 + 0.23 * max(0.0, dot(rotation * normal, light));
+  float reflected = pow(max(0.0, dot(rotation * normal, normalize(vec3(0.24, 0.29, 1.0)))), 9.0);
+  paper = paper * brightness + reflected * vec3(0.045, 0.034, 0.018) * sin(PI * turn);
+  return mix(background, paper, coverage);
+}
+
+void main() {
+  vec2 frame = uSize / min(uSize.x, uSize.y);
+  vec2 p = (gl_FragCoord.xy / uSize * 2.0 - 1.0) * frame;
+  float time = uTime;
+  vec3 sky = snowySky(p, frame, time);
+  vec3 color;
+  if (time < 2.44) {
+    float arrival = smoothstep(0.0, 0.64, time);
+    vec2 q = rotate(p + vec2(0.0, 0.17 * (1.0 - arrival)), 0.12 * (1.0 - arrival)) / (0.89 + 0.11 * arrival);
+    float shadow = exp(-12.0 * length((q - vec2(0.03, -0.39)) / vec2(1.2, 0.42)));
+    vec3 shaded = mix(sky, vec3(0.015, 0.075, 0.057), shadow * 0.95);
+    color = mix(sky, packLetter(shaded, q, time), arrival);
+  } else {
+    color = flyLetter(windTrail(sky, p, frame, time), p, frame, time);
+  }
+  gl_FragColor = vec4(mix(color, sky, smoothstep(4.36, 4.61, time)), 1.0);
+}
+`

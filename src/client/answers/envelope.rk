@@ -1,105 +1,11 @@
+import { envelopeScene } from './envelope-scene.rk'
+
 const vertex = `
 attribute vec2 aPoint;
 void main() { gl_Position = vec4(aPoint, 0.0, 1.0); }
 `
 
-const fragment = `
-precision mediump float;
-uniform vec2 uSize;
-uniform float uTime;
-
-float cross2(vec2 a, vec2 b) { return a.x * b.y - a.y * b.x; }
-float triangle(vec2 p, vec2 a, vec2 b, vec2 c) {
-  float signOfArea = sign(cross2(b - a, c - a));
-  float edge = min(min(cross2(b - a, p - a), cross2(c - b, p - b)), cross2(a - c, p - c));
-  if (signOfArea < 0.0) edge = min(min(-cross2(b - a, p - a), -cross2(c - b, p - b)), -cross2(a - c, p - c));
-  return smoothstep(-0.003, 0.003, edge);
-}
-float roundedBox(vec2 p, vec2 halfSize, float radius) {
-  vec2 q = abs(p) - halfSize + radius;
-  float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius;
-  return 1.0 - smoothstep(-0.003, 0.003, d);
-}
-float disc(vec2 p, float radius) { return 1.0 - smoothstep(radius - 0.004, radius + 0.004, length(p)); }
-vec2 rotate(vec2 p, float angle) {
-  float s = sin(angle), c = cos(angle);
-  return mat2(c, s, -s, c) * p;
-}
-
-void main() {
-  vec2 frame = uSize / min(uSize.x, uSize.y);
-  vec2 p = (gl_FragCoord.xy / uSize * 2.0 - 1.0) * frame;
-  float time = uTime;
-  float arrival = smoothstep(0.0, 0.64, time);
-  float packing = smoothstep(0.65, 1.57, time);
-  float fold = smoothstep(1.60, 2.19, time);
-  float stamp = smoothstep(2.19, 2.41, time);
-  float flight = smoothstep(2.65, 3.78, time);
-
-  vec3 background = mix(vec3(0.018, 0.10, 0.103), vec3(0.074, 0.31, 0.24), exp(-1.7 * dot(p, p)));
-  for (int i = 0; i < 19; i++) {
-    float index = float(i) + 1.0;
-    vec2 star = vec2(fract(sin(index * 24.17) * 331.3), fract(sin(index * 7.41) * 87.6 + time * 0.034));
-    star = (2.0 * star - 1.0) * frame;
-    float glow = (0.28 + 0.16 * sin(time * 2.1 + index)) * disc(p - star, 0.006 + 0.005 * fract(index * 0.27));
-    background = mix(background, vec3(0.94, 0.88, 0.66), glow);
-  }
-
-  vec2 center = vec2(frame.x * 1.48 * flight, -0.17 * (1.0 - arrival) + frame.y * 1.02 * flight);
-  vec2 q = rotate(p - center, 0.12 * (1.0 - arrival) - 0.54 * flight) / (0.89 + 0.11 * arrival - 0.48 * flight);
-  vec3 color = background;
-  float shadow = exp(-12.0 * length((q - vec2(0.03, -0.39)) / vec2(1.2, 0.42)));
-  color = mix(color, vec3(0.015, 0.075, 0.057), shadow * 0.95 * (1.0 - flight));
-
-  vec2 upperLeft = vec2(-0.68, 0.16);
-  vec2 upperRight = vec2(0.68, 0.16);
-  vec2 tip = vec2(0.01 * sin(fold * 3.14159), mix(0.60, -0.27, fold));
-  float flap = triangle(q, upperLeft, upperRight, tip);
-  vec3 gold = vec3(0.84, 0.56, 0.26);
-  color = mix(color, gold, flap * (1.0 - step(0.5, fold)));
-  color = mix(color, vec3(0.84, 0.60, 0.32), roundedBox(q + vec2(0.0, 0.11), vec2(0.68, 0.31), 0.035));
-
-  vec2 paper = rotate(q - vec2(-0.06 * (1.0 - packing), mix(0.49, -0.26, packing)), 0.06 * (1.0 - packing));
-  float sheet = roundedBox(paper, vec2(0.51, 0.31), 0.025) * step(-0.36, q.y);
-  vec3 paperColor = vec3(0.99, 0.96, 0.83);
-  float border = roundedBox(paper, vec2(0.48, 0.28), 0.014);
-  paperColor = mix(vec3(0.71, 0.20, 0.17), paperColor, border);
-  float title = roundedBox(paper - vec2(-0.18, 0.15), vec2(0.21, 0.014), 0.008);
-  float lines = roundedBox(paper - vec2(-0.03, 0.050), vec2(0.35, 0.006), 0.005);
-  lines += roundedBox(paper - vec2(-0.09, -0.02), vec2(0.29, 0.006), 0.005);
-  lines += roundedBox(paper - vec2(-0.17, -0.09), vec2(0.21, 0.006), 0.005);
-  paperColor = mix(paperColor, vec3(0.10, 0.32, 0.23), title + 0.47 * lines);
-  color = mix(color, paperColor, sheet);
-
-  vec2 lowerLeft = vec2(-0.68, -0.42);
-  vec2 lowerRight = vec2(0.68, -0.42);
-  vec2 crease = vec2(0.0, -0.24);
-  color = mix(color, vec3(0.96, 0.75, 0.43), triangle(q, upperLeft, lowerLeft, crease));
-  color = mix(color, vec3(0.91, 0.67, 0.36), triangle(q, crease, lowerRight, upperRight));
-  color = mix(color, vec3(0.98, 0.80, 0.53), triangle(q, lowerLeft, lowerRight, vec2(0.0, 0.075)));
-  color = mix(color, mix(gold, vec3(0.98, 0.84, 0.57), fold), flap * step(0.5, fold));
-
-  vec2 seal = q - vec2(0.0, -0.235);
-  float wax = disc(seal, 0.079 * stamp) * stamp;
-  color = mix(color, vec3(0.65, 0.15, 0.14), wax);
-  float ring = disc(seal, 0.061 * stamp) - disc(seal, 0.054 * stamp);
-  color = mix(color, vec3(0.94, 0.45, 0.26), stamp * ring);
-  float snowflake = roundedBox(seal, vec2(0.004, 0.039), 0.003)
-    + roundedBox(rotate(seal, 1.047), vec2(0.004, 0.039), 0.003)
-    + roundedBox(rotate(seal, -1.047), vec2(0.004, 0.039), 0.003);
-  color = mix(color, vec3(1.0, 0.82, 0.54), min(1.0, snowflake) * stamp);
-
-  float shimmer = smoothstep(2.70, 2.95, time) * (1.0 - smoothstep(3.47, 3.83, time));
-  for (int j = 0; j < 12; j++) {
-    float index = float(j) + 1.0;
-    float offset = fract(index * 0.367);
-    vec2 trail = center - vec2(0.18 + offset * 1.2, 0.10 + offset * 0.7);
-    trail += 0.13 * vec2(sin(index * 13.41), cos(index * 7.81));
-    color = mix(color, vec3(1.0, 0.83, 0.50), shimmer * (1.0 - offset * 0.65) * disc(p - trail, 0.008 + offset * 0.009));
-  }
-  gl_FragColor = vec4(mix(background, color, arrival * (1.0 - smoothstep(3.66, 3.91, time))), 1.0);
-}
-`
+const animationDuration = 4650
 
 func compile(gl WebGLRenderingContext, kind number, source string) ?WebGLShader {
   const shader = gl.createShader(kind)
@@ -116,7 +22,7 @@ export async func playEnvelope(canvas HTMLCanvasElement) bool {
   if context == null { return false }
   const gl WebGLRenderingContext = context
   const vs = compile(gl, gl.VERTEX_SHADER, vertex)
-  const fs = compile(gl, gl.FRAGMENT_SHADER, fragment)
+  const fs = compile(gl, gl.FRAGMENT_SHADER, envelopeScene)
   const program = gl.createProgram()
   const quad = gl.createBuffer()
   if vs == null || fs == null || program == null || quad == null {
@@ -155,11 +61,11 @@ export async func playEnvelope(canvas HTMLCanvasElement) bool {
       gl.deleteProgram(program)
       resolve(rendered)
     }
-    const limit = window.setTimeout(() => finish(true), 4100)
+    const limit = window.setTimeout(() => finish(true), animationDuration + 150)
     func draw(now number) {
       if gl.isContextLost() { finish(false); return }
       const progress = Math.max(0, (now - start) / 1000)
-      if progress >= 3.95 { finish(true); return }
+      if progress >= animationDuration / 1000 { finish(true); return }
       const ratio = Math.min(window.devicePixelRatio, 1.5, 1440 / Math.max(canvas.clientWidth, canvas.clientHeight, 1))
       const width = Math.max(1, Math.round(canvas.clientWidth * ratio))
       const height = Math.max(1, Math.round(canvas.clientHeight * ratio))

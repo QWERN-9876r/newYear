@@ -1,6 +1,7 @@
 import qrcode from 'qrcode-generator'
 
 export const games = ['Кто из наших?', 'Музыкальный батл', 'Что было дальше?']
+const partyName = 'Ёлка в эфире'
 const hints = ['Однажды на Новый год я…', 'В этом году я впервые…', 'В детстве я всерьёз верил, что…']
 
 export func esc(value any) string {
@@ -51,15 +52,17 @@ export func home(api string, hasInvite bool, isTV bool) string {
     return '<div class="welcome"><h1>Экран для телевизора</h1><p>Откройте его по кнопке «Экран для ТВ» на пульте ведущего.</p></div>'
   }
   if hasInvite {
-    return '<div class="welcome"><h1>Новый год дома</h1><form data-form="join"><label>Ваше имя<input name="name" maxlength="32" autocomplete="nickname" required></label><button class="primary">Войти в игру</button></form></div>'
+    return `<div class="welcome"><h1>${partyName}</h1><form data-form="join"><label>Ваше имя<input name="name" maxlength="32" autocomplete="nickname" required></label><button class="primary">Войти в игру</button></form></div>`
   }
-  return `<div class="welcome"><div class="paper-stripe" aria-hidden="true"></div><h1>Новый год дома</h1><form data-form="create"><label>Адрес сервера игры<input name="api" value="${esc(api)}" autocomplete="url" placeholder="https://…" required></label><label>Ключ ведущего<input name="key" type="password" autocomplete="current-password"></label><button class="primary">Создать комнату</button></form></div>`
+  const serverField = `<label>Адрес сервера игры<input name="api" value="${esc(api)}" autocomplete="url" placeholder="https://…" required></label>`
+  const options = `<details><summary>Настройки подключения</summary>${api == '' ? '' : serverField}<label>Ключ ведущего<input name="key" type="password" autocomplete="current-password"></label></details>`
+  return `<div class="welcome"><div class="paper-stripe" aria-hidden="true"></div><h1>${partyName}</h1><form data-form="create">${api == '' ? serverField : ''}<button class="primary">Создать комнату</button>${options}</form></div>`
 }
 
 export func tvView(state any, joinLink string, api string) string {
   if state.phase == 'lobby' {
     const qr = joinLink != '' ? `<img class="qr" src="${makeQR(joinLink)}" alt="QR-код для входа в комнату"><p>Наведите камеру телефона</p>` : ''
-    return `<article class="tv-scene tv-lobby"><img class="sleigh" src="./sleigh.webp" alt=""><div><h1>Новый год дома</h1>${qr}<p>${state.players.length} из 10 в комнате</p></div></article>`
+    return `<article class="tv-scene tv-lobby"><img class="sleigh" src="./sleigh.webp" alt=""><div><h1>${partyName}</h1>${qr}<p>${state.players.length} из 10 в комнате</p></div></article>`
   }
   const name = esc(games[state.game])
   if state.phase == 'finished' {
@@ -92,9 +95,9 @@ func phoneShell(label string, title string, content string) string {
 export func phoneView(state any, selected string) string {
   if state.phase == 'lobby' {
     const saved = state.own.fact ? '<p class="success">Факт сохранён. Его автор раскроется во время игры.</p>' : ''
-    return phoneShell('Новый год дома', 'Ваш семейный факт', `<form data-form="fact"><label>Напишите один факт о себе<textarea name="fact" maxlength="240" required>${esc(state.own.fact)}</textarea></label><p class="hint">${hints.join(' · ')}</p><button class="primary">Сохранить факт</button>${saved}</form>`)
+    return phoneShell(partyName, 'Ваш семейный факт', `<form data-form="fact"><label>Напишите один факт о себе<textarea name="fact" maxlength="240" required>${esc(state.own.fact)}</textarea></label><p class="hint">${hints.join(' · ')}</p><button class="primary">Сохранить факт</button>${saved}</form>`)
   }
-  if state.phase == 'finished' { return phoneShell('Новый год дома', 'С Новым годом!', allResults(state)) }
+  if state.phase == 'finished' { return phoneShell(partyName, 'С Новым годом!', allResults(state)) }
   if state.phase == 'gameOver' { return phoneShell(games[state.game], 'Итоги игры', result(state)) }
   const label = `${games[state.game]} · ${roundLabel(state)}`
   if state.phase == 'revealed' {

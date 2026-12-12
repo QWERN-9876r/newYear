@@ -1,13 +1,14 @@
 import { IntakeBackground } from './intake-background.rk'
 
-export comp LetterPage(title string, description string = '', children Content) {
+export comp LetterPage(title string, description string = '', decoration ?Content = null, children Content) {
   return <>
     <IntakeBackground />
     <main class="intake-shell">
       <header class="intake-hero">
         <p class="intake-brand">Ёлка в эфире</p>
         <h1>{title}</h1>
-        {if description != '' { <p>{description}</p> }}
+        {if description != '' { <p class="intake-description">{description}</p> }}
+        {decoration}
       </header>
       {children}
     </main>

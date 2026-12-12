@@ -1,0 +1,12 @@
+import { GuestLetter } from './letter.rk'
+
+export comp AddressEnvelope(letter GuestLetter) {
+  return <div class="address-envelope" aria-hidden="true" data-signed={letter.sender != '' ? '' : null}>
+    <div class="address-envelope-paper">
+      <span class="address-to">К новогоднему столу</span>
+      <span class="address-from">От кого</span>
+      <span class="address-name">{letter.sender}</span>
+      <span class="address-stamp">❄</span>
+    </div>
+  </div>
+}

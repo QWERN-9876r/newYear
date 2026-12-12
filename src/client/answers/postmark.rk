@@ -1,0 +1,26 @@
+const title = 'Принято'
+const subtitle = 'новогодней почтой'
+
+export comp PostalPostmark() {
+  return <div class="postal-postmark"><strong>{title}</strong>{' '}<span>{subtitle}</span></div>
+}
+
+export func postmarkTexture() ?HTMLCanvasElement {
+  const canvas = document.createElement('canvas')
+  canvas.width = 576
+  canvas.height = 192
+  const ink = canvas.getContext('2d')
+  if ink == null { return null }
+
+  ink.lineWidth = 6
+  ink.strokeRect(12, 12, 552, 168)
+  ink.lineWidth = 2
+  ink.strokeRect(24, 24, 528, 144)
+  ink.textAlign = 'center'
+  ink.textBaseline = 'middle'
+  ink.font = 'bold 68px Georgia, serif'
+  ink.fillText(title, 288, 70, 480)
+  ink.font = 'bold 48px Georgia, serif'
+  ink.fillText(subtitle, 288, 131, 486)
+  return canvas
+}

@@ -5,5 +5,6 @@ export interface DeliveryTiming {
   launch number
 }
 
-export const envelopeTiming DeliveryTiming = { duration: 4.65, paper: .65, seal: 2.25, launch: 2.82 }
-export const fallbackTiming DeliveryTiming = { duration: 1.65, paper: .16, seal: .79, launch: 1.023 }
+export const envelopeTiming DeliveryTiming = { duration: 5.33, paper: .65, seal: 2.25, launch: 3.50 }
+// Matches the send-letter and postmark-ink keyframes in intake.css.
+export const fallbackTiming DeliveryTiming = { duration: 2.4, paper: .16, seal: .79, launch: 1.56 }

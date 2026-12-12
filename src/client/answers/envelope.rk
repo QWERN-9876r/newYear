@@ -1,5 +1,6 @@
 import { envelopeScene } from './envelope-scene.rk'
 import { envelopeTiming } from './delivery-timing.rk'
+import { postmarkTexture } from './postmark.rk'
 
 const vertex = `
 attribute vec2 aPoint;
@@ -17,6 +18,8 @@ func compile(gl WebGLRenderingContext, kind number, source string) ?WebGLShader 
 }
 
 export async func playEnvelope(canvas HTMLCanvasElement, onStart func()) bool {
+  const imprint = postmarkTexture()
+  if imprint == null { return false }
   const context = canvas.getContext('webgl', { alpha: false, antialias: false })
   if context == null { return false }
   const gl WebGLRenderingContext = context
@@ -24,11 +27,13 @@ export async func playEnvelope(canvas HTMLCanvasElement, onStart func()) bool {
   const fs = compile(gl, gl.FRAGMENT_SHADER, envelopeScene)
   const program = gl.createProgram()
   const quad = gl.createBuffer()
-  if vs == null || fs == null || program == null || quad == null {
+  const texture = gl.createTexture()
+  if vs == null || fs == null || program == null || quad == null || texture == null {
     gl.deleteShader(vs)
     gl.deleteShader(fs)
     gl.deleteProgram(program)
     gl.deleteBuffer(quad)
+    gl.deleteTexture(texture)
     return false
   }
   gl.attachShader(program, vs)
@@ -39,9 +44,18 @@ export async func playEnvelope(canvas HTMLCanvasElement, onStart func()) bool {
   if !gl.getProgramParameter(program, gl.LINK_STATUS) {
     gl.deleteProgram(program)
     gl.deleteBuffer(quad)
+    gl.deleteTexture(texture)
     return false
   }
   gl.useProgram(program)
+  gl.activeTexture(gl.TEXTURE0)
+  gl.bindTexture(gl.TEXTURE_2D, texture)
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, imprint)
+  gl.uniform1i(gl.getUniformLocation(program, 'uPostmark'), 0)
   gl.bindBuffer(gl.ARRAY_BUFFER, quad)
   const vertices any = new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1])
   gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW)
@@ -58,6 +72,7 @@ export async func playEnvelope(canvas HTMLCanvasElement, onStart func()) bool {
       cancelAnimationFrame(frame)
       gl.deleteBuffer(quad)
       gl.deleteProgram(program)
+      gl.deleteTexture(texture)
       resolve(rendered)
     }
     const limit = window.setTimeout(() => finish(true), envelopeTiming.duration * 1000 + 150)

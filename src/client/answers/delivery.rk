@@ -1,6 +1,7 @@
 import { playEnvelope } from './envelope.rk'
 import { DeliverySound } from './delivery-sound.rk'
 import { envelopeTiming, fallbackTiming } from './delivery-timing.rk'
+import { PostalPostmark } from './postmark.rk'
 
 export comp EnvelopeDelivery(finish func(), sound DeliverySound) {
   ref canvas
@@ -19,6 +20,9 @@ export comp EnvelopeDelivery(finish func(), sound DeliverySound) {
   }
 
   func silenceWhenHidden() { if document.hidden { sound.stop() } }
+  func startFallback(event AnimationEvent) {
+    if event.target == event.currentTarget { sound.play(fallbackTiming) }
+  }
 
   mount {
     document.addEventListener('visibilitychange', silenceWhenHidden)
@@ -29,8 +33,10 @@ export comp EnvelopeDelivery(finish func(), sound DeliverySound) {
 
   return <div id="delivery" class="delivery" aria-hidden="true" data-fallback={fallback ? '' : null}>
     <canvas id="delivery-canvas" ref={canvas} hidden={fallback} />
-    <div class="delivery-fallback" aria-hidden="true" onAnimationStart={sound.play(fallbackTiming)} />
-    <p>Письмо в пути</p>
+    <div class="delivery-fallback" onAnimationStart={startFallback}>
+      <PostalPostmark />
+    </div>
+    <p class="delivery-caption">Письмо в пути</p>
   </div>
 }
 
@@ -38,7 +44,7 @@ export comp LetterReceipt() {
   ref title
   mount { title.focus() }
   return <section class="intake-card intake-receipt">
-    <div class="intake-seal" aria-hidden="true">✓</div>
+    <PostalPostmark />
     <h2 tabindex={-1} ref={title}>Письмо отправлено</h2>
     <p>Ответы сохранены у ведущего. До встречи за новогодним столом!</p>
   </section>

@@ -8,14 +8,20 @@ precision mediump float;
 #endif
 uniform vec2 uSize;
 uniform float uTime;
+uniform sampler2D uPostmark;
 
 const float PI = 3.14159265;
+const float SEAL = ${envelopeTiming.seal};
 const float LAUNCH = ${envelopeTiming.launch};
+const float CROUCH = LAUNCH - 0.38;
 const float FLIGHT_DURATION = 1.53;
 const vec3 GOLD = vec3(0.84, 0.56, 0.26);
 const vec3 CREAM = vec3(0.99, 0.93, 0.75);
 const vec2 ENVELOPE_CENTER = vec2(0.0, -0.13);
 const vec2 ENVELOPE_HALF = vec2(0.68, 0.29);
+const vec2 POSTMARK_CENTER = vec2(-0.02, -0.01);
+const vec2 POSTMARK_SIZE = vec2(1.05, 0.245);
+const vec3 POSTMARK_INK = vec3(0.46, 0.08, 0.13);
 
 float cross2(vec2 a, vec2 b) { return a.x * b.y - a.y * b.x; }
 float triangle(vec2 p, vec2 a, vec2 b, vec2 c) {
@@ -73,11 +79,32 @@ vec3 waxSeal(vec3 color, vec2 p, float stamp) {
   return mix(color, vec3(1.0, 0.82, 0.54), snowflake(seal, 0.039) * stamp);
 }
 
+float postmark(vec2 p) {
+  vec2 q = rotate(p - POSTMARK_CENTER, -0.10);
+  vec2 ink = vec2(q.x, -q.y) / POSTMARK_SIZE + 0.5;
+  if (any(lessThan(ink, vec2(0.0))) || any(greaterThan(ink, vec2(1.0)))) return 0.0;
+  float grain = fract(sin(dot(floor(ink * vec2(390.0, 110.0)), vec2(11.9, 41.3))) * 827.1);
+  return texture2D(uPostmark, ink).a * (0.78 + 0.22 * grain);
+}
+
+vec3 stampLetter(vec3 color, vec2 p, float time) {
+  if (time < SEAL - 0.17) return color;
+  float landing = smoothstep(SEAL - 0.17, SEAL, time);
+  vec2 incoming = POSTMARK_CENTER + (p - POSTMARK_CENTER - vec2(0.0, 0.13 * (1.0 - landing))) / mix(1.48, 1.0, landing);
+  float impact = smoothstep(SEAL, SEAL + 0.24, time);
+  vec2 ripple = rotate(p - POSTMARK_CENTER, -0.10);
+  vec2 edge = POSTMARK_SIZE * 0.48 + vec2(0.12, 0.072) * impact;
+  float glint = roundedBox(ripple, edge, 0.03) - roundedBox(ripple, edge - 0.008, 0.025);
+  color = mix(color, vec3(1.0, 0.88, 0.63), glint * step(SEAL, time) * (1.0 - impact) * 0.8);
+  vec3 ink = mix(vec3(0.65, 0.34, 0.23), POSTMARK_INK, landing);
+  return mix(color, ink, postmark(incoming) * landing);
+}
+
 vec3 packLetter(vec3 color, vec2 p, float time) {
   float packing = smoothstep(${envelopeTiming.paper}, 1.57, time);
   float fold = smoothstep(1.60, 2.19, time);
   float stamp = smoothstep(2.19, 2.39, time);
-  float press = smoothstep(2.19, ${envelopeTiming.seal}, time) * (1.0 - smoothstep(2.26, 2.44, time));
+  float press = smoothstep(2.19, SEAL, time) * (1.0 - smoothstep(2.26, 2.44, time));
   p.y = (p.y - ENVELOPE_CENTER.y) * (1.0 + 0.12 * press) + ENVELOPE_CENTER.y;
   vec2 openTip = vec2(0.01 * sin(fold * PI), mix(0.60, -0.27, fold));
   float backFlap = triangle(p, vec2(-0.68, 0.16), vec2(0.68, 0.16), openTip);
@@ -94,7 +121,7 @@ vec3 packLetter(vec3 color, vec2 p, float time) {
   lines += roundedBox(sheet - vec2(-0.17, -0.09), vec2(0.21, 0.006), 0.005);
   paperColor = mix(paperColor, vec3(0.10, 0.32, 0.23), title + 0.47 * lines);
   color = mix(color, paperColor, paper);
-  return waxSeal(envelopeFolds(color, p, fold), p, stamp);
+  return stampLetter(waxSeal(envelopeFolds(color, p, fold), p, stamp), p, time);
 }
 
 vec3 addressSide(vec2 p) {
@@ -124,7 +151,7 @@ vec3 localVector(mat3 rotation, vec3 vector) {
 }
 float progressAt(float time) { return clamp((time - LAUNCH) / FLIGHT_DURATION, 0.0, 1.0); }
 float acceleration(float u) { return u * u * (2.4 - 1.4 * u); }
-float crouchAt(float time) { return sin(PI * clamp((time - 2.44) / (LAUNCH - 2.44), 0.0, 1.0)); }
+float crouchAt(float time) { return sin(PI * clamp((time - CROUCH) / (LAUNCH - CROUCH), 0.0, 1.0)); }
 
 vec2 flightCenter(float time, vec2 frame) {
   float u = acceleration(progressAt(time));
@@ -148,7 +175,7 @@ vec3 windTrail(vec3 color, vec2 p, vec2 frame, float time) {
     vec2 origin = flightCenter(birth, frame);
     vec2 drift = age * vec2(-0.26 + 0.43 * sin(index * 11.9 + age * 8.0), -0.15 + 0.40 * cos(index * 7.7));
     vec2 delta = p - origin - drift;
-    float fade = speed * (1.0 - tail * 0.9) * (1.0 - smoothstep(4.38, 4.63, time));
+    float fade = speed * (1.0 - tail * 0.9) * (1.0 - smoothstep(LAUNCH + 1.56, LAUNCH + 1.81, time));
     float flake = disc(delta, 0.008 + 0.007 * tail);
     float streak = disc(rotate(delta, -0.63) * vec2(0.26, 1.0), 0.0045 + 0.004 * tail);
     glow += fade * max(flake, 0.50 * streak);
@@ -192,6 +219,7 @@ vec3 flyLetter(vec3 background, vec2 p, vec2 frame, float time) {
     if (surface.z > 0.0) {
       vec2 waxSide = face + ENVELOPE_CENTER;
       paper = waxSeal(envelopeFolds(vec3(0.84, 0.60, 0.32), waxSide, 1.0), waxSide, 1.0);
+      paper = mix(paper, POSTMARK_INK, postmark(waxSide));
     } else {
       paper = addressSide(vec2(-face.x, face.y));
     }
@@ -213,7 +241,7 @@ void main() {
   float time = uTime;
   vec3 sky = snowySky(p, frame, time);
   vec3 color;
-  if (time < 2.44) {
+  if (time < CROUCH) {
     float arrival = smoothstep(0.0, 0.64, time);
     vec2 q = rotate(p + vec2(0.0, 0.17 * (1.0 - arrival)), 0.12 * (1.0 - arrival)) / (0.89 + 0.11 * arrival);
     float shadow = exp(-12.0 * length((q - vec2(0.03, -0.39)) / vec2(1.2, 0.42)));
@@ -222,6 +250,6 @@ void main() {
   } else {
     color = flyLetter(windTrail(sky, p, frame, time), p, frame, time);
   }
-  gl_FragColor = vec4(mix(color, sky, smoothstep(4.36, 4.61, time)), 1.0);
+  gl_FragColor = vec4(mix(color, sky, smoothstep(LAUNCH + 1.54, LAUNCH + 1.79, time)), 1.0);
 }
 `

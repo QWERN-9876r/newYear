@@ -1,0 +1,233 @@
+import { partyName, games, roundLabel } from '../views.rk'
+import { listeningMs, answeringMs } from '../../round-timing.rk'
+import { PlayerFrame, PlayerUi } from './state.rk'
+
+const optionLetters = ['А', 'Б', 'В']
+
+comp Intro(title string, description string = '') {
+  return <section class="player-intro">
+    <h1>{title}</h1>
+    {if description != '' { <p>{description}</p> }}
+  </section>
+}
+
+comp Join(phone PlayerUi) {
+  return <>
+    <div class="player-content player-join player-enter">
+      <Intro title="Войти в игру" description="Напишите, как к вам обращаться." />
+      <form class="player-form" id="player-join" data-form="join">
+        <label>Ваше имя<input name="name" maxlength={32} autocomplete="nickname" required /></label>
+      </form>
+    </div>
+    <footer class="player-action">
+      <button type="submit" class="player-primary" form="player-join" disabled={phone.pending != ''}>{phone.pending == 'join' ? 'Подключаемся…' : 'Войти в игру'}</button>
+    </footer>
+  </>
+}
+
+comp Lobby(frame PlayerFrame, phone PlayerUi) {
+  return <>
+    <div class="player-content player-enter">
+      <Intro title="Ты в игре!" description="Ждём, когда ведущий начнёт первую игру." />
+      <p class="player-note">Ваша команда <strong>{frame.teamNames[frame.own.team]}</strong>{frame.captains[frame.own.team] == frame.own.id ? ' · Капитан' : ''}</p>
+      <form class="player-form" id="player-fact" data-form="fact">
+        <label>Напишите один факт о себе<textarea name="fact" maxlength={240} placeholder="Однажды на Новый год я…" required value={phone.fact} onInput={phone.editFact((event.currentTarget as HTMLTextAreaElement).value)} /></label>
+        {if frame.own.fact != '' { <p class="player-feedback" role="status">Факт сохранён. Его автор раскроется во время игры.</p> }}
+        <details class="player-hints"><summary>Подсказки для истории</summary><ul>
+          <li>Однажды на Новый год я…</li>
+          <li>В этом году я впервые…</li>
+          <li>В детстве я всерьёз верил, что…</li>
+        </ul></details>
+      </form>
+      {if frame.captains[frame.own.team] == frame.own.id {
+        <form class="player-form" data-form="team-name" data-team={String(frame.own.team)}>
+          <label>Название команды<input name="name" maxlength={32} required value={phone.teamName} onInput={phone.editTeam((event.currentTarget as HTMLInputElement).value)} /></label>
+          <button type="submit" class="player-text-action" disabled={phone.pending != ''}>{phone.pending == 'team-name' ? 'Сохраняем…' : 'Сохранить название'}</button>
+        </form>
+      }}
+      <button type="button" class="player-text-action" data-click="vibration-test">Проверить вибрацию</button>
+    </div>
+    <footer class="player-action">
+      <p class="player-activity">{frame.players.length} из 10 в комнате</p>
+      <button type="submit" class="player-primary" form="player-fact" disabled={phone.pending != ''}>{phone.pending == 'fact' ? 'Сохраняем…' : 'Сохранить факт'}</button>
+    </footer>
+  </>
+}
+
+comp RoundHeader(frame PlayerFrame, phone PlayerUi) {
+  return <header class="player-round">
+    <div class="player-round-meta">
+      <div><p>{games[frame.game]}</p><small>{roundLabel(frame)}</small></div>
+      {if frame.phase == 'open' || frame.phase == 'listening' {
+        <span class="player-clock" role="timer" aria-label={`Осталось ${phone.seconds} сек.`} data-clock>{`00:${String(phone.seconds).padStart(2, '0')}`}</span>
+      }}
+    </div>
+    {if frame.phase == 'open' || frame.phase == 'listening' {
+      <progress class="player-progress" aria-hidden="true" value={phone.remaining} max={frame.phase == 'listening' ? listeningMs : answeringMs(frame.game)} />
+    }}
+  </header>
+}
+
+comp ResponseCount(frame PlayerFrame, phone PlayerUi) {
+  return <p class="player-activity">{frame.game == 1 ? 'Ответы команд · ' : 'Ответили '}{phone.submitted} из {frame.game == 1 ? frame.roundTeams.length : frame.players.length}</p>
+}
+
+comp VoteChoices(frame PlayerFrame, phone PlayerUi) {
+  return <>
+    <div class="player-content player-enter">
+      <Intro title={frame.game == 0 ? 'Чья это история?' : frame.prompt != '' ? frame.prompt : 'Что было дальше?'} description={frame.game == 0 ? 'Посмотрите на ТВ и выберите автора.' : 'На ТВ показан кадр. Выберите продолжение.'} />
+      {if frame.game == 0 {
+        <div class="player-options player-names" role="group" aria-label="Варианты ответа">
+          {for person in frame.players with key person.id {
+            <button type="button" class="player-option" data-choice={person.id} aria-pressed={String(phone.choice == person.id)} disabled={phone.pending != ''}>
+              <span class="player-initial" aria-hidden="true">{Array.from(person.name)[0] ?? ''}</span><span>{person.name}</span>
+            </button>
+          }}
+        </div>
+      } else {
+        <div class="player-options" role="group" aria-label="Варианты ответа">
+          {for index, option in frame.options with key index {
+            <button type="button" class="player-option" data-choice={String(index)} aria-pressed={String(phone.choice == String(index))} disabled={phone.pending != ''}>
+              <span class="player-initial" aria-hidden="true">{optionLetters[index]}</span><span>{option}</span>
+            </button>
+          }}
+        </div>
+      }}
+    </div>
+    <footer class="player-action">
+      <ResponseCount frame={frame} phone={phone} />
+      <button type="button" class="player-primary" data-click="answer" disabled={phone.choice == '' || phone.pending != '' || phone.remaining == 0}>{phone.pending == 'answer' ? 'Отправляем…' : 'Отправить ответ'}</button>
+    </footer>
+  </>
+}
+
+comp MusicForm(frame PlayerFrame, phone PlayerUi) {
+  return <>
+    <div class="player-content player-enter">
+      <Intro title={frame.tiebreak ? 'Что за мелодия?' : 'Что за песня?'} description={frame.tiebreak ? 'Ведущий напевает мелодию.' : 'Напишите название и исполнителя.'} />
+      <p class="player-note"><strong>{frame.teamNames[frame.own.team]}</strong> · Капитан</p>
+      <form class="player-form" id="player-music" data-form="music">
+        <label>Название песни<input name="title" maxlength={100} autocomplete="off" required={frame.tiebreak} value={phone.song} onInput={phone.editSong((event.currentTarget as HTMLInputElement).value)} /></label>
+        {if !frame.tiebreak {
+          <label>Исполнитель<input name="artist" maxlength={100} autocomplete="off" value={phone.artist} onInput={phone.editArtist((event.currentTarget as HTMLInputElement).value)} /></label>
+        }}
+      </form>
+    </div>
+    <footer class="player-action">
+      <ResponseCount frame={frame} phone={phone} />
+      <button type="submit" class="player-primary" form="player-music" disabled={phone.pending != '' || phone.remaining == 0 || (phone.song.trim() == '' && (frame.tiebreak || phone.artist.trim() == ''))}>{phone.pending == 'music' ? 'Отправляем…' : 'Отправить ответ'}</button>
+    </footer>
+  </>
+}
+
+comp Resting(title string, description string = '', icon string = '') {
+  return <div class="player-content player-resting player-enter">
+    {if icon == 'sound' {
+      <div class="player-wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+    } else if icon == 'check' {
+      <span class="player-confirmation" aria-hidden="true">✓</span>
+    }}
+    <Intro title={title} description={description} />
+  </div>
+}
+
+func answerText(frame PlayerFrame) string {
+  const vote = frame.ownAnswer
+  if vote == null { return '' }
+  if frame.game == 1 { return [vote.title, vote.artist].filter(part => part != '').join(' · ') }
+  if frame.game == 0 { return frame.players.find(person => person.id == vote.option)?.name ?? '' }
+  return frame.options[Number(vote.option)] ?? ''
+}
+
+comp Round(frame PlayerFrame, phone PlayerUi) {
+  return <>
+    <RoundHeader frame={frame} phone={phone} />
+    {if frame.phase == 'revealed' {
+      <div class="player-content player-resting player-enter">
+        <Intro title={frame.reveal?.heading ?? ''} description={frame.reveal?.detail ?? ''} />
+        {if (frame.reveal?.own ?? 0) > 0 {
+          <p class="player-feedback" role="status">Верно · +{frame.reveal?.own} {frame.reveal?.own == 1 ? 'балл' : 'балла'}</p>
+        }}
+      </div>
+    } else if frame.phase == 'closed' {
+      <Resting title="Ответы закрыты" description="Ждём раскрытия ответа." />
+    } else if frame.ownAnswer != null {
+      <Resting title="Ответ принят" description={answerText(frame)} icon="check" />
+      <footer class="player-action"><p class="player-activity" role="status">Ответ принят. Ждём раскрытия ответа.</p></footer>
+    } else if frame.phase == 'listening' {
+      <Resting title="Слушаем" description="Отрывок играет на ТВ." icon="sound" />
+    } else if frame.phase != 'open' {
+      <Resting title="Ждём ведущего" description="Ответы откроются с началом раунда." />
+    } else if frame.game == 1 {
+      <>{if frame.tiebreak && !frame.roundTeams.includes(frame.own.team) {
+        <Resting title="Отвечают команды-лидеры" description="В этом раунде можно болеть за участников." />
+      } else if !frame.eligible {
+        <Resting title="Отвечает капитан" description={`Обсудите ответ с командой «${frame.teamNames[frame.own.team]}».`} />
+        <footer class="player-action"><ResponseCount frame={frame} phone={phone} /></footer>
+      } else {
+        <MusicForm frame={frame} phone={phone} />
+      }}</>
+    } else {
+      <VoteChoices frame={frame} phone={phone} />
+    }}
+  </>
+}
+
+interface Score { name string; score number }
+
+func scores(frame PlayerFrame, game number) Score[] {
+  if game == 1 { return frame.activeTeams.map(team => ({ name: frame.teamNames[team], score: frame.teams[team] })).sort((a, b) => b.score - a.score) }
+  return frame.players.map(person => ({ name: person.name, score: game == 0 ? person.facts : person.photos })).sort((a, b) => b.score - a.score)
+}
+
+comp ScoreList(frame PlayerFrame, game number) {
+  return <section class="player-score-list">
+    <h2>{games[game]}</h2>
+    <ol>{for row in scores(frame, game) { <li><span>{row.name}</span><strong>{row.score}</strong></li> }}</ol>
+  </section>
+}
+
+comp Results(frame PlayerFrame) {
+  return <div class="player-content player-enter">
+    <Intro title={frame.phase == 'finished' ? 'С Новым годом!' : 'Итоги игры'} />
+    {if frame.phase == 'finished' {
+      <ScoreList frame={frame} game={0} />
+      <ScoreList frame={frame} game={1} />
+      <ScoreList frame={frame} game={2} />
+    } else {
+      <ScoreList frame={frame} game={frame.game} />
+    }}
+  </div>
+}
+
+func playerName(frame ?PlayerFrame) string {
+  if frame == null { return '' }
+  const id = frame.own.id
+  return frame.players.find(person => person.id == id)?.name ?? ''
+}
+
+comp ActiveGame(frame PlayerFrame, phone PlayerUi) {
+  return <>
+    {if frame.phase == 'lobby' {
+      <Lobby frame={frame} phone={phone} />
+    } else if frame.phase == 'finished' || frame.phase == 'gameOver' {
+      <Results frame={frame} />
+    } else {
+      <Round frame={frame} phone={phone} />
+    }}
+  </>
+}
+
+export comp PlayerScreen(phone PlayerUi) {
+  return <article class="player-screen" data-game={String(phone.frame?.game ?? -1)}>
+    <header class="player-header">
+      <span class="player-brand"><img src="./icons/favicon-32.png" width={32} height={32} alt="" />{partyName}</span>
+      <span class="player-name">{playerName(phone.frame)}</span>
+    </header>
+    {if phone.frame == null {
+      <>{if phone.pending == 'restore' { <Resting title="Подключаемся…" /> } else { <Join phone={phone} /> }}</>
+    } else {
+      <ActiveGame frame={phone.frame as PlayerFrame} phone={phone} />
+    }}
+  </article>
+}

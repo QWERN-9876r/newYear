@@ -1,4 +1,5 @@
 import { randomBytes, randomInt } from 'node:crypto'
+import { listeningMs, answeringMs } from '../round-timing.rk'
 
 export const gameNames = ['Кто из наших?', 'Музыкальный батл', 'Что было дальше?']
 const defaultTeamNames = ['Мандарины', 'Снежки']
@@ -159,7 +160,7 @@ export func tick(room Room, now number) bool {
   let changed = false
   if room.phase == 'listening' && room.deadline <= now {
     room.phase = 'open'
-    room.deadline += 25000
+    room.deadline += answeringMs(room.game)
     changed = true
   }
   if room.phase == 'open' && room.deadline <= now {
@@ -245,10 +246,10 @@ func advance(room Room, now number) {
   case 'ready':
     if room.game == 1 && !room.tiebreak {
       room.phase = 'listening'
-      room.deadline = now + 6000
+      room.deadline = now + listeningMs
     } else {
       room.phase = 'open'
-      room.deadline = now + (room.game == 1 ? 25000 : 20000)
+      room.deadline = now + answeringMs(room.game)
     }
   case 'open':
     room.phase = 'closed'

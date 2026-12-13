@@ -29,16 +29,15 @@ input:not([type="checkbox"]), select, textarea {
 }
 textarea { min-height: 96px; resize: vertical; }
 small, .hint { color: var(--muted); }
-.primary, .secondary, .option {
+.primary, .secondary {
   display: inline-flex; align-items: center; justify-content: center; min-height: 46px;
   padding: .55rem .95rem; border: 1px solid transparent; border-radius: 9px;
   font-weight: 720; text-align: center; text-decoration: none;
 }
 .primary { background: var(--red); color: var(--white); }
-.secondary, .option { border-color: var(--line); background: var(--white); color: var(--ink); }
+.secondary { border-color: var(--line); background: var(--white); color: var(--ink); }
 .primary:disabled, .secondary:disabled { background: #e6ece4; color: #536959; }
 .secondary[aria-pressed="true"] { background: #e0efde; }
-.option[aria-pressed="true"] { background: var(--forest); color: var(--white); }
 
 #app { position: relative; min-height: 100svh; isolation: isolate; }
 #view { min-height: 100svh; }
@@ -48,7 +47,7 @@ small, .hint { color: var(--muted); }
   transform: translateX(-50%); background: var(--dark); color: var(--white); text-align: center;
 }
 .wait { padding: 2rem; text-align: center; }
-.welcome, .phone-card {
+.welcome {
   width: min(calc(100% - 24px), 540px); margin-inline: auto;
   border: 1px solid var(--line); border-radius: 15px; background: var(--white); overflow: hidden;
 }
@@ -58,20 +57,6 @@ small, .hint { color: var(--muted); }
   height: 7px; background: repeating-linear-gradient(130deg,var(--red) 0 20px,var(--cream) 20px 34px,var(--forest) 34px 54px,var(--cream) 54px 68px);
 }
 .paper-stripe { margin: -25px -25px 22px; }
-.phone-card { margin-block: 12px; }
-.phone-banner {
-  padding: 1rem; color: var(--cream); background:
-    radial-gradient(circle at 4px 6px,#ffdb75 0 2px,transparent 3px) 7px 0 / 24px 12px repeat-x, var(--red);
-}
-.phone-banner small { color: var(--cream); }
-.phone-banner h1 { line-height: 1.15; font-size: clamp(23px, 6vw, 34px); }
-.phone-content { display: grid; gap: .8rem; padding: 1rem; }
-.choices { display: grid; gap: .55rem; }
-.choices.names { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.option { text-align: left; overflow-wrap: anywhere; }
-.choices.names .option { text-align: center; }
-.success { padding: .6rem .8rem; border-radius: 8px; background: #ffe7a2; color: #523013; font-weight: 720; }
-
 .host-shell { max-width: 1120px; margin-inline: auto; padding: clamp(12px, 3vw, 32px); }
 .host-shell h1 { font: 700 clamp(30px,5vw,47px)/1.08 Georgia,serif; margin-bottom: 1rem; }
 .host-shell > .controls { margin-bottom: 1rem; }

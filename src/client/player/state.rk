@@ -1,0 +1,91 @@
+import { listeningMs, answeringMs } from '../../round-timing.rk'
+
+export interface PlayerMember {
+  id string
+  name string
+  facts number
+  photos number
+}
+
+interface PlayerIdentity { id string; team number; fact string }
+interface PlayerVote { option string; title string; artist string }
+interface PlayerReveal { heading string; detail string; own number }
+
+export interface PlayerFrame {
+  game number
+  roundId number
+  phase string
+  count number
+  round number
+  eligible bool
+  tiebreak bool
+  own PlayerIdentity
+  ownAnswer ?PlayerVote
+  reveal ?PlayerReveal
+  players PlayerMember[]
+  teamNames string[]
+  activeTeams number[]
+  roundTeams number[]
+  captains string[]
+  teams number[]
+  options string[]
+  prompt string
+  submitted number
+}
+
+func frameKey(frame ?PlayerFrame) string {
+  if frame == null { return '' }
+  const lobby = frame.phase == 'lobby'
+    ? [frame.players.length, frame.own.fact, frame.own.team, frame.teamNames[frame.own.team], frame.captains[frame.own.team]]
+    : []
+  return JSON.stringify([frame.own.id, frame.roundId, frame.phase, frame.eligible, frame.ownAnswer != null, lobby])
+}
+
+export store PlayerUi() {
+  let key = ''
+  public state frame ?PlayerFrame = null
+  public state submitted = 0
+  public state remaining = 0
+  public derived seconds = Math.ceil(remaining / 1000)
+  public state choice = ''
+  public state pending = ''
+  public state fact = ''
+  public state teamName = ''
+  public state song = ''
+  public state artist = ''
+
+  public func update(next ?PlayerFrame) {
+    submitted = next?.submitted ?? 0
+    const nextKey = frameKey(next)
+    if nextKey == key { return }
+    const previous = frame
+    key = nextKey
+    if next?.roundId != previous?.roundId || next?.own.id != previous?.own.id {
+      choice = ''
+      song = ''
+      artist = ''
+    }
+    if next?.own.fact != previous?.own.fact || next?.own.id != previous?.own.id { fact = next?.own.fact ?? '' }
+    const team = next?.own.team ?? -1
+    const previousTeam = previous?.own.team ?? -1
+    const name = next?.teamNames[team] ?? ''
+    if team != previousTeam || name != (previous?.teamNames[previousTeam] ?? '') || next?.own.id != previous?.own.id {
+      teamName = name
+    }
+    frame = next
+  }
+
+  public func updateClock(left number) {
+    const current = frame
+    if current == null || (current.phase != 'open' && current.phase != 'listening') { return }
+    const duration = current.phase == 'listening' ? listeningMs : answeringMs(current.game)
+    remaining = Math.min(duration, Math.max(0, left))
+  }
+
+  public func select(id string) { choice = id }
+  public func setPending(action string) { pending = action }
+  public func editFact(value string) { fact = value }
+  public func editTeam(value string) { teamName = value }
+  public func editSong(value string) { song = value }
+  public func editArtist(value string) { artist = value }
+}

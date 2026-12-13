@@ -1,8 +1,7 @@
 import qrcode from 'qrcode-generator'
 
 export const games = ['Кто из наших?', 'Музыкальный батл', 'Что было дальше?']
-const partyName = 'Ёлка в эфире'
-const hints = ['Однажды на Новый год я…', 'В этом году я впервые…', 'В детстве я всерьёз верил, что…']
+export const partyName = 'Ёлка в эфире'
 
 export func esc(value any) string {
   return String(value ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;')
@@ -25,7 +24,7 @@ func teams(state any) string {
   return `<div class="team-score">${scores}</div>`
 }
 
-func roundLabel(state any) string {
+export func roundLabel(state any) string {
   if state.tiebreak == true { return 'Тай-брейк' }
   const name = ['История', 'Трек', 'Кадр'][state.game]
   return `${name} ${Number(state.round) + 1} из ${state.count}`
@@ -48,12 +47,9 @@ func allResults(state any) string {
   return `<div class="final-results"><section><h2>Кто из наших?</h2><ol class="results">${names(state, 'facts')}</ol></section><section><h2>Музыкальный батл</h2>${teams(state)}</section><section><h2>Что было дальше?</h2><ol class="results">${names(state, 'photos')}</ol></section></div>`
 }
 
-export func home(api string, hasInvite bool, isTV bool) string {
+export func home(api string, isTV bool) string {
   if isTV {
     return '<div class="welcome"><h1>Экран для телевизора</h1><p>Откройте его по кнопке «Экран для ТВ» на пульте ведущего.</p></div>'
-  }
-  if hasInvite {
-    return `<div class="welcome"><h1>${partyName}</h1><form data-form="join"><label>Ваше имя<input name="name" maxlength="32" autocomplete="nickname" required></label><button class="primary">Войти в игру</button></form></div>`
   }
   const serverField = `<label>Адрес сервера игры<input name="api" value="${esc(api)}" autocomplete="url" placeholder="https://…" required></label>`
   const options = `<details><summary>Настройки подключения</summary>${api == '' ? '' : serverField}<label>Ключ ведущего<input name="key" type="password" autocomplete="current-password"></label></details>`
@@ -87,52 +83,6 @@ export func tvView(state any, joinLink string, api string) string {
   }
   const image = state.media ? `${api}/api/media/${encodeURIComponent(state.media)}` : './album.jpg'
   return `<article class="tv-scene album">${header}<figure><img src="${esc(image)}" alt="Фото для семейной истории"><figcaption>${revealed ? `${heading}<p>${esc(state.reveal.detail)}</p>` : `<h2>${esc(state.prompt)}</h2>`}</figcaption></figure><footer class="tv-foot">${footer}${progress(state)}</footer></article>`
-}
-
-func phoneShell(label string, title string, content string) string {
-  return `<article class="phone-card"><header class="phone-banner"><small>${esc(label)}</small><h1>${esc(title)}</h1></header><div class="phone-content">${content}</div></article>`
-}
-
-export func phoneView(state any, selected string) string {
-  if state.phase == 'lobby' {
-    const saved = state.own.fact ? '<p class="success">Факт сохранён. Его автор раскроется во время игры.</p>' : ''
-    const team = state.own.team
-    const name = esc(state.teamNames[team])
-    const teamDetails = state.captains[team] == state.own.id
-      ? `<form data-form="team-name" data-team="${esc(team)}"><label>Название команды<input name="name" maxlength="32" value="${name}" required></label><button class="secondary">Сохранить название</button></form>`
-      : `<p>Ваша команда <strong>${name}</strong></p>`
-    return phoneShell(partyName, 'Ваш семейный факт', `
-      <form data-form="fact"><label>Напишите один факт о себе<textarea name="fact" maxlength="240" required>${esc(state.own.fact)}</textarea></label><p class="hint">${hints.join(' · ')}</p><button class="primary">Сохранить факт</button>${saved}</form>
-      ${teamDetails}
-      <button type="button" class="secondary" data-click="vibration-test">Проверить вибрацию</button>`)
-  }
-  if state.phase == 'finished' { return phoneShell(partyName, 'С Новым годом!', allResults(state)) }
-  if state.phase == 'gameOver' { return phoneShell(games[state.game], 'Итоги игры', result(state)) }
-  const label = `${games[state.game]} · ${roundLabel(state)}`
-  if state.phase == 'revealed' {
-    const points = Number(state.reveal.own)
-    const won = points > 0 ? `<p class="success">Верно · +${points} ${points == 1 ? 'балл' : 'балла'}</p>` : ''
-    return phoneShell(label, state.reveal.heading, `${won}<p>${esc(state.reveal.detail)}</p>`)
-  }
-  if state.phase == 'closed' { return phoneShell(label, 'Ответы закрыты', '<p>Ждём раскрытия ответа.</p>') }
-  if state.ownAnswer != null {
-    const answer = state.ownAnswer
-    const choice = state.game == 1 ? [answer.title, answer.artist].filter(part => Boolean(part)).join(' · ')
-      : state.game == 0 ? state.players.find(p => p.id == answer.option)?.name : state.options[Number(answer.option)]
-    return phoneShell(label, 'Ответ принят', `<p>${esc(choice)}</p>${progress(state)}`)
-  }
-  if state.phase != 'open' {
-    return phoneShell(label, state.phase == 'listening' ? 'Слушаем' : 'Ждём ведущего', progress(state))
-  }
-  if state.game == 1 {
-    if state.tiebreak == true && !state.roundTeams.includes(state.own.team) { return phoneShell(label, 'Отвечают команды-лидеры', progress(state)) }
-    if state.eligible != true { return phoneShell(label, 'Отвечает капитан', `<p>${esc(state.teamNames[state.own.team])}</p>${progress(state)}`) }
-    const artist = state.tiebreak == true ? '' : '<label>Исполнитель<input name="artist" maxlength="100"></label>'
-    return phoneShell(label, 'Ваш ответ', `<form data-form="music"><label>Название песни<input name="title" maxlength="100"></label>${artist}<button class="primary">Отправить ответ</button></form>${progress(state)}`)
-  }
-  const choices = state.game == 0 ? state.players.map(p => ({ id: p.id, label: p.name })) : state.options.map((label, index) => ({ id: String(index), label }))
-  const controls = choices.map(item => `<button type="button" class="option" data-choice="${esc(item.id)}" aria-pressed="${item.id == selected}">${esc(item.label)}</button>`).join('')
-  return phoneShell(label, state.game == 0 ? 'Чья это история?' : 'Что было дальше?', `<div class="choices ${state.game == 0 ? 'names' : ''}">${controls}</div><button class="primary" data-click="answer" ${selected == '' ? 'disabled' : ''}>Отправить ответ</button>${progress(state)}`)
 }
 
 func grading(state any) string {

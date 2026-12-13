@@ -1,7 +1,9 @@
 import { createPartyAudio, readClips, writeClips } from './audio.js'
 import { mountDistantSleigh } from './distant-sleigh.rk'
 import { snowReady } from './snow-loader.js'
-import { editorView, esc, games, home, hostView, phoneView, tvView } from './views.rk'
+import { editorView, esc, games, home, hostView, tvView } from './views.rk'
+import { PlayerUi } from './player/state.rk'
+import { PlayerScreen } from './player/screen.rk'
 
 const query = new URLSearchParams(location.search)
 const invite = query.get('invite') ?? ''
@@ -15,6 +17,7 @@ const curtain = document.getElementById('transition') as HTMLElement
 const award = document.getElementById('award') as HTMLElement
 const reduced = matchMedia('(prefers-reduced-motion: reduce)')
 const audio = createPartyAudio()
+const phone = PlayerUi()
 const trackFiles Map<number, File> = new Map()
 const photoFiles Map<number, File> = new Map()
 
@@ -28,7 +31,6 @@ let draft any = null
 let gpu any = null
 let ambient any = null
 let flakes any = null
-let picked = ''
 let screenKey = ''
 let skew = 0
 let seenTransition = 0
@@ -64,6 +66,10 @@ try {
 } catch { api = '' }
 document.documentElement.dataset.role = role
 if role == 'tv' { mountDistantSleigh(reduced) }
+if role == 'player' {
+  if token != '' { phone.setPending('restore') }
+  view.replaceChildren(<PlayerScreen phone={phone} />)
+}
 
 func message(text string, timeoutMs number) {
   const inline = document.querySelector<HTMLElement>('dialog[open] [data-dialog-status]')
@@ -141,6 +147,10 @@ func now() number { return Date.now() + skew }
 
 func timer() {
   if state == null || state.deadline == 0 { return }
+  if role == 'player' {
+    phone.updateClock(state.deadline - now())
+    return
+  }
   const element = view.querySelector('[data-clock]')
   if element == null { return }
   const left = Math.max(0, Math.ceil((state.deadline - now()) / 1000))
@@ -173,45 +183,28 @@ reduced.addEventListener('change', mountSnow)
 
 func render(force bool) {
   if testDialog.open && state?.phase != 'lobby' { testDialog.close() }
+  if role == 'player' {
+    if !force && transitionAt != 0 && now() < transitionAt + 960 && phone.frame != null { return }
+    phone.update(state)
+    timer()
+    return
+  }
   if state == null {
-    view.innerHTML = home(api, role == 'player', role == 'tv')
+    view.innerHTML = home(api, role == 'tv')
     return
   }
   if !force && transitionAt != 0 && now() < transitionAt + 960 && screenKey != '' { return }
-  const team = state.own?.team
-  const lobbyDetails = state.phase == 'lobby' && state.own != null ? [state.own.fact, team, state.teamNames[team], state.captains[team]] : []
-  const signature = role == 'player' ? JSON.stringify([
-    state.roundId, state.phase, state.eligible, state.ownAnswer != null,
-    state.game == 0 ? state.players.length : 0, lobbyDetails, picked,
-  ]) : `${state.version}`
+  const signature = `${state.version}`
   if !force && signature == screenKey { return }
   screenKey = signature
   const joinLink = state.connect != null ? links('player', state.connect.invite, '') : ''
   if role == 'tv' {
     view.innerHTML = tvView(state, joinLink, api)
-  } else if role == 'player' {
-    renderPhone()
   } else {
     const tvLink = state.connect != null ? links('tv', '', state.connect.screenToken) : ''
     view.innerHTML = hostView(state, joinLink, tvLink, audio.enabled(), transitionAt != 0)
   }
   timer()
-}
-
-func renderPhone() {
-  const drafts = Array.from(view.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('[data-form="fact"] textarea, [data-form="team-name"] input')).map(field => ({
-    selector: `[data-form="${field.form?.dataset.form}"] [name="${field.name}"]`,
-    team: field.form?.dataset.team, value: field.value, original: field.defaultValue,
-    focused: field == document.activeElement,
-  }))
-  view.innerHTML = phoneView(state, picked)
-  for draft in drafts {
-    const field = view.querySelector<HTMLInputElement | HTMLTextAreaElement>(draft.selector)
-    if field != null && field.form?.dataset.team == draft.team {
-      if draft.value != draft.original && field.defaultValue == draft.original { field.value = draft.value }
-      if draft.focused { field.focus({ preventScroll: true }) }
-    }
-  }
 }
 
 func hideAward() {
@@ -286,7 +279,7 @@ func apply(next any) {
   skew = next.now - Date.now()
   state = next
   if previous?.roundId != state.roundId {
-    picked = ''
+    if role == 'player' { message('', 0) }
     hideAward()
   }
   if state.transition != null && state.transition.id != seenTransition && now() < state.transition.end {
@@ -421,16 +414,14 @@ async func hostAdvance() {
 async func click(button HTMLElement) {
   const chosen = button.dataset.choice
   if chosen != null {
-    picked = chosen
-    render(true)
-    view.querySelector<HTMLElement>('[data-choice][aria-pressed="true"]')?.focus()
+    phone.select(chosen)
     return
   }
   const captain = button.dataset.captain
   if captain != null { await send({ action: 'captain', playerId: captain }); return }
   switch button.dataset.click {
   case 'answer':
-    if picked != '' { await send({ action: 'answer', roundId: state.roundId, option: picked }) }
+    if phone.choice != '' { await send({ action: 'answer', roundId: state.roundId, option: phone.choice }) }
   case 'advance': await hostAdvance()
   case 'tiebreak': await send({ action: 'tiebreak' })
   case 'add-team': await send({ action: 'add-team' })
@@ -476,15 +467,22 @@ async func click(button HTMLElement) {
   }
 }
 
-async func run(task func() Promise<void>) {
+async func run(task func() Promise<void>, action string = '') {
   if busy { return }
   busy = true
+  if role == 'player' && action != '' {
+    message('', 0)
+    phone.setPending(action)
+  }
   try {
     await task()
   } catch failure {
     message(failure instanceof Error ? failure.message : 'Попробуйте ещё раз.', 6000)
     await refresh()
-  } finally { busy = false }
+  } finally {
+    busy = false
+    if role == 'player' { phone.setPending('') }
+  }
 }
 
 document.addEventListener('click', event => {
@@ -499,7 +497,7 @@ document.addEventListener('click', event => {
   audio.wake()
   const target = event.target as Element
   const button = target.closest<HTMLElement>('[data-click], [data-choice], [data-captain]')
-  if button != null { run(() => click(button)) }
+  if button != null { run(() => click(button), button.dataset.click == 'answer' ? 'answer' : '') }
 })
 document.addEventListener('submit', event => {
   const form = event.target as HTMLFormElement
@@ -508,7 +506,7 @@ document.addEventListener('submit', event => {
   audio.wake()
   const pending = form.dataset.form == 'add-test-player' ? form.querySelector<HTMLButtonElement>('button[type="submit"]') : null
   if pending != null { pending.disabled = true }
-  run(() => submit(form)).finally(() => {
+  run(() => submit(form), form.dataset.form ?? '').finally(() => {
     if pending != null { pending.disabled = false }
   })
 })
@@ -534,7 +532,7 @@ document.addEventListener('change', event => {
 
 if token == '' { render(true) } else {
   restoreAudio()
-  refresh()
+  refresh().finally(() => { if phone.pending == 'restore' { phone.setPending('') } })
 }
 setInterval(() => { if !document.hidden { refresh() } }, 750)
 setInterval(timer, 150)

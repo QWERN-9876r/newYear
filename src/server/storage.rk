@@ -1,0 +1,88 @@
+import { Database } from 'bun:sqlite'
+import { mkdirSync } from 'node:fs'
+import { dirname } from 'node:path'
+import { createClient } from '@libsql/client/web'
+import { del, get, put } from '@vercel/blob'
+
+export interface Statement { sql string; args any[] }
+export interface Storage {
+  cloud bool
+  fileLimit number
+  get func(string, any[]) Promise<any>
+  all func(string, any[]) Promise<any[]>
+  run func(string, any[]) Promise<number>
+  batch func(Statement[]) Promise<number[]>
+}
+
+const schema = [
+  'CREATE TABLE IF NOT EXISTS rooms (id TEXT PRIMARY KEY, payload TEXT NOT NULL)',
+  'CREATE TABLE IF NOT EXISTS media (id TEXT PRIMARY KEY, room TEXT NOT NULL, mime TEXT NOT NULL, body BLOB NOT NULL)',
+  'CREATE TABLE IF NOT EXISTS guest_submissions (id TEXT PRIMARY KEY, created INTEGER NOT NULL, payload TEXT NOT NULL, mime TEXT NOT NULL, photo BLOB NOT NULL)',
+  'CREATE TABLE IF NOT EXISTS guest_photo_blobs (id TEXT PRIMARY KEY, pathname TEXT NOT NULL)',
+  'CREATE TABLE IF NOT EXISTS guest_deleted_submissions (id TEXT PRIMARY KEY)',
+  'CREATE TABLE IF NOT EXISTS guest_pin_lock (slot INTEGER PRIMARY KEY, failures INTEGER NOT NULL, expires INTEGER NOT NULL)',
+  'CREATE TABLE IF NOT EXISTS guest_sessions (token TEXT PRIMARY KEY, expires INTEGER NOT NULL)',
+]
+let opening ?Promise<Storage> = null
+
+func localStorage() Storage {
+  const path = Bun.env.PARTY_DB ?? './data/party.sqlite'
+  if path != ':memory:' { mkdirSync(dirname(path), { recursive: true }) }
+  const database = new Database(path)
+  database.run('PRAGMA journal_mode = WAL')
+  const execute = database.transaction((statements Statement[]) => statements.map(statement =>
+    database.query<any, any>(statement.sql).run(...statement.args).changes
+  ))
+  return {
+    cloud: false, fileLimit: 8000000,
+    get: async (sql, args) => database.query<any, any>(sql).get(...args),
+    all: async (sql, args) => database.query<any, any>(sql).all(...args),
+    run: async (sql, args) => database.query<any, any>(sql).run(...args).changes,
+    batch: async statements => execute(statements),
+  }
+}
+
+func cloudStorage() Storage {
+  const url = Bun.env.TURSO_DATABASE_URL ?? ''
+  const authToken = Bun.env.TURSO_AUTH_TOKEN ?? ''
+  if url == '' || authToken == '' { throw new Error('Не настроено подключение к Turso.') }
+  if (Bun.env.PARTY_HOST_KEY ?? '') == '' || (Bun.env.PARTY_SOLUTIONS_PIN ?? '') == '' || (Bun.env.PARTY_ANSWERS_KEY ?? '') == '' {
+    throw new Error('Не настроены тестовые ключи игры.')
+  }
+  const config any = { url, authToken, fetch }
+  const database = createClient(config)
+  return {
+    cloud: true, fileLimit: 4000000,
+    get: async (sql, args) => (await database.execute({ sql, args })).rows[0] ?? null,
+    all: async (sql, args) => (await database.execute({ sql, args })).rows,
+    run: async (sql, args) => (await database.execute({ sql, args })).rowsAffected,
+    batch: async statements => (await database.batch(statements, 'write')).map(result => result.rowsAffected),
+  }
+}
+
+async func initialize() Storage {
+  const storage = Bun.env.PARTY_CLOUD == '1' ? cloudStorage() : localStorage()
+  await storage.batch(schema.map(sql => ({ sql, args: [] })))
+  return storage
+}
+
+export func openStorage() Promise<Storage> {
+  const active = opening ?? initialize().catch(error => { opening = null; throw error })
+  opening = active
+  return active
+}
+
+export async func storeGuestPhoto(pathname string, bytes Uint8Array, mime string) string {
+  const file = await put(pathname, Buffer.from(bytes), { access: 'private', contentType: mime, addRandomSuffix: true })
+  return file.pathname
+}
+
+export async func loadGuestPhoto(pathname string) ?ReadableStream<Uint8Array> {
+  const file = await get(pathname, { access: 'private', useCache: false })
+  if file == null || file.statusCode != 200 { return null }
+  return file.stream
+}
+
+export async func deleteGuestPhoto(pathname string) {
+  await del(pathname)
+}

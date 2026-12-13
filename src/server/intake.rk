@@ -1,7 +1,7 @@
-import { timingSafeEqual } from 'node:crypto'
+import { createHash, timingSafeEqual } from 'node:crypto'
+import { Storage, storeGuestPhoto, loadGuestPhoto, deleteGuestPhoto } from './storage.rk'
 import { secret } from './game.rk'
 
-const photoLimit = 6 * 1024 * 1024
 const pinWindow = 10 * 60 * 1000
 const pinAttempts = 6
 const sessionDuration = 45 * 60 * 1000
@@ -32,32 +32,57 @@ func field(form FormData, key string, label string, limit number, required bool)
   return value
 }
 
-export func createIntake(db any, signature func(Uint8Array, string) bool) func(Request, string) Promise<Response> {
+func tokenKey(token string) string { return createHash('sha256').update(token).digest('hex') }
+
+func pinBlocked(expires number, now number) Response {
+  const wait = Math.max(1, Math.ceil((expires - now) / 1000))
+  return reply({ error: `Слишком много попыток. Повторите через ${Math.ceil(wait / 60)} мин.` }, 429, { 'retry-after': String(wait) })
+}
+
+const knownLetter = 'SELECT id FROM guest_submissions WHERE id = ?1 UNION ALL SELECT id FROM guest_deleted_submissions WHERE id = ?1'
+const blobPath = 'SELECT pathname FROM guest_photo_blobs WHERE id = ?'
+const insertLetter = `INSERT INTO guest_submissions (id, created, payload, mime, photo)
+  SELECT ?1, ?2, ?3, ?4, ?5 WHERE NOT EXISTS (SELECT 1 FROM guest_deleted_submissions WHERE id = ?1)
+  AND (SELECT COUNT(*) FROM guest_submissions) < 60
+  ON CONFLICT(id) DO NOTHING`
+
+export func createIntake(db Storage, signature func(Uint8Array, string) bool) func(Request, string) Promise<Response> {
   const pin = Bun.env.PARTY_SOLUTIONS_PIN ?? ''
   const invite = Bun.env.PARTY_ANSWERS_KEY ?? ''
   const enabled = /^\d{4}$/.test(pin) && /^[a-f0-9]{36}$/.test(invite)
-  const sessions Map<string, number> = new Map()
 
-  db.run('CREATE TABLE IF NOT EXISTS guest_submissions (id TEXT PRIMARY KEY, created INTEGER NOT NULL, payload TEXT NOT NULL, mime TEXT NOT NULL, photo BLOB NOT NULL)')
-  db.run('CREATE TABLE IF NOT EXISTS guest_deleted_submissions (id TEXT PRIMARY KEY)')
-  db.run('CREATE TABLE IF NOT EXISTS guest_pin_lock (slot INTEGER PRIMARY KEY, failures INTEGER NOT NULL, expires INTEGER NOT NULL)')
-  const getLock = db.query('SELECT failures, expires FROM guest_pin_lock WHERE slot = 1')
-  const saveLock = db.query('INSERT OR REPLACE INTO guest_pin_lock (slot, failures, expires) VALUES (1, ?, ?)')
-  const clearLock = db.query('DELETE FROM guest_pin_lock WHERE slot = 1')
-  const find = db.query('SELECT id FROM guest_submissions WHERE id = ?1 UNION ALL SELECT id FROM guest_deleted_submissions WHERE id = ?1')
-  const count = db.query('SELECT COUNT(*) AS count FROM guest_submissions')
-  const insert = db.query(`INSERT INTO guest_submissions (id, created, payload, mime, photo)
-    SELECT ?1, ?2, ?3, ?4, ?5 WHERE NOT EXISTS (SELECT 1 FROM guest_deleted_submissions WHERE id = ?1)
-    ON CONFLICT(id) DO NOTHING`)
-  const list = db.query('SELECT id, created, payload FROM guest_submissions ORDER BY created DESC, id DESC')
-  const photoById = db.query('SELECT mime, photo FROM guest_submissions WHERE id = ?')
-  const rememberDeletion = db.query('INSERT OR IGNORE INTO guest_deleted_submissions (id) SELECT id FROM guest_submissions WHERE id = ?')
-  const deleteSubmission = db.query('DELETE FROM guest_submissions WHERE id = ?')
-  const deleteAnswer = db.transaction((id string) => {
-    // Keep only the ID so a delayed retry cannot bring back the deleted letter.
-    rememberDeletion.run(id)
-    deleteSubmission.run(id)
-  })
+  async func savePhoto(id string, payload string, mime string, bytes Uint8Array) number {
+    const now = Date.now()
+    if !db.cloud { return await db.run(insertLetter, [id, now, payload, mime, bytes]) }
+    const pathname = await storeGuestPhoto(`guest-letters/${id}/photo`, bytes, mime)
+    let added = 0
+    try {
+      const result = await db.batch([
+        { sql: insertLetter, args: [id, now, payload, mime, new Uint8Array(0)] },
+        { sql: 'INSERT INTO guest_photo_blobs (id, pathname) SELECT ?, ? WHERE changes() = 1', args: [id, pathname] },
+      ])
+      added = result[0]
+    } catch failure {
+      // A transport error may arrive after the transaction committed.
+      try {
+        const linked = await db.get(blobPath, [id])
+        if linked?.pathname != pathname { await deleteGuestPhoto(pathname) }
+      } catch {}
+      throw failure
+    }
+    if added == 0 { await deleteGuestPhoto(pathname) }
+    return added
+  }
+
+  async func deleteAnswer(id string) {
+    const photo = await db.get(blobPath, [id])
+    if photo != null { await deleteGuestPhoto(photo.pathname) }
+    await db.batch([
+      { sql: 'INSERT OR IGNORE INTO guest_deleted_submissions (id) SELECT id FROM guest_submissions WHERE id = ?', args: [id] },
+      { sql: 'DELETE FROM guest_photo_blobs WHERE id = ?', args: [id] },
+      { sql: 'DELETE FROM guest_submissions WHERE id = ?', args: [id] },
+    ])
+  }
 
   async func submit(request Request) Response {
     const token = bearer(request)
@@ -76,7 +101,7 @@ export func createIntake(db any, signature func(Uint8Array, string) bool) func(R
     }
     const id = form.get('id')
     if typeof id != 'string' || !/^[a-f0-9]{36}$/.test(id) { return problem('Обновите страницу анкеты и повторите отправку.', 400) }
-    if find.get(id) != null { return reply({ ok: true }, 200, {}) }
+    if (await db.get(knownLetter, [id])) != null { return reply({ ok: true }, 200, {}) }
     const answers = {
       name: field(form, 'name', 'Ваше имя', 32, true),
       fact: field(form, 'fact', 'Факт или история', 480, true),
@@ -90,13 +115,15 @@ export func createIntake(db any, signature func(Uint8Array, string) bool) func(R
     if !(photo instanceof File) || !['image/jpeg', 'image/png', 'image/webp'].includes(photo.type) {
       return problem('Добавьте одну фотографию в формате JPEG, PNG или WebP.', 415)
     }
-    if photo.size < 20 || photo.size > photoLimit { return problem('Выберите фотографию до 6 МБ.', 413) }
+    const photoLimit = db.cloud ? db.fileLimit : 6 * 1024 * 1024
+    if photo.size < 20 || photo.size > photoLimit { return problem(`Выберите фотографию до ${db.cloud ? 4 : 6} МБ.`, 413) }
     const bytes = new Uint8Array(await photo.arrayBuffer())
     if !signature(bytes, photo.type) { return problem('Файл фотографии повреждён.', 400) }
-    if find.get(id) != null { return reply({ ok: true }, 200, {}) }
-    if count.get().count >= 60 { return problem('Приём ответов завершён. Свяжитесь с ведущим.', 409) }
-    const saved = insert.run(id, Date.now(), JSON.stringify(answers), photo.type, bytes)
-    return reply({ ok: true }, saved.changes > 0 ? 201 : 200, {})
+    if (await db.get(knownLetter, [id])) != null { return reply({ ok: true }, 200, {}) }
+    const saved = await savePhoto(id, JSON.stringify(answers), photo.type, bytes)
+    if saved > 0 { return reply({ ok: true }, 201, {}) }
+    if (await db.get(knownLetter, [id])) != null { return reply({ ok: true }, 200, {}) }
+    return problem('Приём ответов завершён. Свяжитесь с ведущим.', 409)
   }
 
   async func login(request Request) Response {
@@ -106,21 +133,33 @@ export func createIntake(db any, signature func(Uint8Array, string) bool) func(R
     const value = form?.pin
     if typeof value != 'string' || !/^\d{4}$/.test(value) { return problem('Введите четырёхзначный PIN.', 400) }
     const now = Date.now()
-    const lock = getLock.get()
-    const expires = lock != null && lock.expires > now ? Number(lock.expires) : now + pinWindow
-    const failures = lock != null && lock.expires > now ? Number(lock.failures) : 0
-    if failures >= pinAttempts {
-      const minutes = Math.ceil((expires - now) / 60000)
-      return reply({ error: `Слишком много попыток. Повторите через ${minutes} мин.` }, 429, { 'retry-after': String(Math.ceil((expires - now) / 1000)) })
-    }
+    const lock = await db.get('SELECT failures, expires FROM guest_pin_lock WHERE slot = 1', [])
+    if lock != null && lock.expires > now && lock.failures >= pinAttempts { return pinBlocked(Number(lock.expires), now) }
     if !matches(value, pin) {
-      saveLock.run(failures + 1, expires)
+      const updated = await db.get(`INSERT INTO guest_pin_lock (slot, failures, expires) VALUES (1, 1, ?1)
+        ON CONFLICT(slot) DO UPDATE SET
+          failures = CASE WHEN expires <= ?2 THEN 1 ELSE failures + 1 END,
+          expires = CASE WHEN expires <= ?2 THEN ?1 ELSE expires END
+        WHERE expires <= ?2 OR failures < ?3
+        RETURNING expires`, [now + pinWindow, now, pinAttempts])
+      if updated == null {
+        const current = await db.get('SELECT expires FROM guest_pin_lock WHERE slot = 1', [])
+        return pinBlocked(Number(current?.expires ?? now + pinWindow), now)
+      }
       return problem('Неверный PIN.', 403)
     }
-    clearLock.run()
-    sessions.forEach((until, token) => { if until <= now { sessions.delete(token) } })
     const token = secret()
-    sessions.set(token, now + sessionDuration)
+    const result = await db.batch([
+      { sql: 'DELETE FROM guest_sessions WHERE expires <= ?', args: [now] },
+      { sql: `INSERT INTO guest_sessions (token, expires) SELECT ?1, ?2
+          WHERE NOT EXISTS (SELECT 1 FROM guest_pin_lock WHERE slot = 1 AND expires > ?3 AND failures >= ?4)`,
+        args: [tokenKey(token), now + sessionDuration, now, pinAttempts] },
+      { sql: 'DELETE FROM guest_pin_lock WHERE slot = 1 AND EXISTS (SELECT 1 FROM guest_sessions WHERE token = ?)', args: [tokenKey(token)] },
+    ])
+    if result[1] == 0 {
+      const current = await db.get('SELECT expires FROM guest_pin_lock WHERE slot = 1', [])
+      return pinBlocked(Number(current?.expires ?? now + pinWindow), now)
+    }
     return reply({ token, invite }, 200, {})
   }
 
@@ -130,16 +169,15 @@ export func createIntake(db any, signature func(Uint8Array, string) bool) func(R
       if path == '/api/answers' && request.method == 'POST' { return await submit(request) }
       if path == '/api/solutions/login' && request.method == 'POST' { return await login(request) }
       const token = bearer(request)
-      if (sessions.get(token) ?? 0) <= Date.now() {
-        sessions.delete(token)
-        return problem('Введите PIN, чтобы открыть ответы.', 401)
-      }
+      const session = token != '' ? await db.get('SELECT expires FROM guest_sessions WHERE token = ? AND expires > ?', [tokenKey(token), Date.now()]) : null
+      if session == null { return problem('Введите PIN, чтобы открыть ответы.', 401) }
       if path == '/api/solutions/logout' && request.method == 'POST' {
-        sessions.delete(token)
+        await db.run('DELETE FROM guest_sessions WHERE token = ?', [tokenKey(token)])
         return reply({ ok: true }, 200, {})
       }
       if path == '/api/solutions' && request.method == 'GET' {
-        const answers = list.all().map(row => {
+        const rows = await db.all('SELECT id, created, payload FROM guest_submissions ORDER BY created DESC, id DESC', [])
+        const answers = rows.map(row => {
           const fields any = JSON.parse(row.payload)
           return { id: row.id, created: row.created, ...fields }
         })
@@ -147,14 +185,17 @@ export func createIntake(db any, signature func(Uint8Array, string) bool) func(R
       }
       const answer = path.match(/^\/api\/solutions\/([a-f0-9]{36})$/)
       if answer != null && request.method == 'DELETE' {
-        deleteAnswer(answer[1])
+        await deleteAnswer(answer[1])
         return reply({ ok: true }, 200, {})
       }
       const match = path.match(/^\/api\/solutions\/photos\/([a-f0-9]{36})$/)
       if match != null && request.method == 'GET' {
-        const photo = photoById.get(match[1])
+        const photo = await db.get(`SELECT guest_submissions.mime, guest_submissions.photo, guest_photo_blobs.pathname
+          FROM guest_submissions LEFT JOIN guest_photo_blobs USING (id) WHERE guest_submissions.id = ?`, [match[1]])
         if photo == null { return problem('Фотография не найдена.', 404) }
-        return new Response(photo.photo, { headers: { 'content-type': photo.mime, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'cross-origin-resource-policy': 'same-origin' } })
+        const image = photo.pathname == null ? photo.photo : await loadGuestPhoto(photo.pathname)
+        if image == null { return problem('Фотография не найдена.', 404) }
+        return new Response(image, { headers: { 'content-type': photo.mime, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'cross-origin-resource-policy': 'same-origin' } })
       }
       return problem('Такого адреса нет.', 404)
     } catch failure {

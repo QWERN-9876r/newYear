@@ -24,7 +24,9 @@ const photoFiles Map<number, File> = new Map()
 let room = query.get('room') ?? (role == 'host' ? localStorage.getItem('party-last-room') ?? '' : '')
 const configuredApi = process.env.PARTY_API ?? ''
 const local = location.hostname != '' && !location.hostname.endsWith('.github.io') ? location.origin : ''
-let api = query.get('api') ?? (role == 'host' ? localStorage.getItem('party-last-api') : null) ?? (configuredApi == '' ? local : configuredApi)
+const usePreviousApi = role == 'host' && (configuredApi == '' || localStorage.getItem('party-last-default-api') == configuredApi)
+const savedApi = usePreviousApi ? localStorage.getItem('party-last-api') : null
+let api = query.get('api') ?? savedApi ?? (configuredApi == '' ? local : configuredApi)
 let token = ''
 let state any = null
 let draft any = null
@@ -126,6 +128,7 @@ func remember(replies any) {
   if role == 'host' {
     localStorage.setItem('party-last-room', room)
     localStorage.setItem('party-last-api', api)
+    localStorage.setItem('party-last-default-api', configuredApi)
   }
 }
 

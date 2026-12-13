@@ -10,6 +10,8 @@
     "test": "bun test --preload rooklang/bun/register"
   },
   "dependencies": {
+    "@libsql/client": "^0.18.0",
+    "@vercel/blob": "^2.9.0",
     "qrcode-generator": "1.4.4",
     "rooklang": "1.0.0"
   },

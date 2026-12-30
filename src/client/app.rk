@@ -1,6 +1,6 @@
 import { GAME_NAMES, GameSettings, GameTransition, PlayerFrame, RoomCommand, RoomSnapshot } from '../room-protocol.rk'
 import { createPartyAudio } from './audio.js'
-import { createToaster, GlassToaster } from 'liquid-glass-rook/index.rk'
+import { createToaster, GlassToaster, sweepPage } from 'liquid-glass-rook/index.rk'
 import { HostMedia } from './host/media.rk'
 import { HostActions, HostScreen, TeamGrade } from './host/screen.rk'
 import { SettingsEditor } from './host/settings.rk'
@@ -160,18 +160,36 @@ comp PartyApp(configuredApi string) {
         transitionRevealAt = change.change
         view.inert = true
         const title = GAME_NAMES[change.to]
+        func revealGame() {
+            if lastTransition == change.id && transitionRevealAt != 0 {
+                render(true)
+            }
+        }
+
+        func startAnimation() {
+            if now() >= change.end {
+                return
+            }
+            feedback.hide()
+            const firstGame = change.from == -1 && change.to == 0
+            const glass = role == 'player' ? phone.glass : desktop.glass
+            const sweeping = firstGame && glass && now() < change.change && sweepPage({
+                at: { x: window.innerWidth / 2, y: 0 },
+                from: 'top',
+                colors: ['#e6fff8', '#77d6c4', '#178167', '#ffce80'],
+                change: revealGame
+            })
+            if !sweeping {
+                snow.start(title, Math.min(0, change.start - now()))
+                transitionTimers.push(window.setTimeout(revealGame, Math.max(0, change.change - now()) + 15))
+            }
+            if role == 'host' && now() - change.start < 550 {
+                audio.play('storm')
+            }
+        }
+
         transitionTimers = [
-            window.setTimeout(() => {
-                    if now() >= change.end {
-                        return
-                    }
-                    feedback.hide()
-                    snow.start(title, Math.min(0, change.start - now()))
-                    if role == 'host' && now() - change.start < 550 {
-                        audio.play('storm')
-                    }
-                }, Math.max(0, change.start - now())),
-            window.setTimeout(() => render(true), Math.max(0, change.change - now()) + 15),
+            window.setTimeout(startAnimation, Math.max(0, change.start - now())),
             window.setTimeout(() => {
                     clearTransition()
                     render(true)

@@ -1,0 +1,281 @@
+import {
+    GAME_NAMES, ROOM_LIMIT, Grading, Mark, RoomMember, RoomSnapshot, roundLabel
+} from '../../room-protocol.rk'
+import { DesktopRoom, PARTY_NAME, RoomQr, RoundClock } from '../views.rk'
+import { FinalScores, GameScores } from '../results.rk'
+
+export interface TeamGrade {
+    team number
+    title bool
+    artist bool
+}
+
+export interface HostActions {
+    create func(HTMLFormElement)
+    advance func(TeamGrade[])
+    skipGame func(number)
+    addTeam func()
+    assignTeam func(string, number)
+    setCaptain func(string)
+    removeTestPlayer func(string)
+    copyInvite func()
+    showSettings func()
+    showTestPlayers func()
+    toggleEffects func()
+    testSound func()
+    tiebreak func()
+    newRoom func()
+}
+
+comp ServerField(api string) {
+    return <label>
+        Адрес сервера игры
+        <input name="api" value={api} autocomplete="url" placeholder="https://…" required />
+    </label>
+}
+
+comp Welcome(api string, create func(HTMLFormElement)) {
+    ref form
+
+    func submit(event Event) {
+        event.preventDefault()
+        create(form)
+    }
+
+    return <div class="welcome">
+        <div class="paper-stripe" aria-hidden="true"></div>
+        <h1>{PARTY_NAME}</h1>
+        <form ref={form} data-form="create" onSubmit={submit}>
+            {if api == '' {
+                    <ServerField api={api} />
+                }}
+            <button class="primary">Создать комнату</button>
+            <details>
+                <summary>Настройки подключения</summary>
+                {if api != '' {
+                        <ServerField api={api} />
+                    }}
+                <label>Ключ ведущего<input name="key" type="password" autocomplete="current-password" /></label>
+            </details>
+        </form>
+    </div>
+}
+
+comp HostTools(room DesktopRoom, frame RoomSnapshot, actions HostActions) {
+    return <div class="controls">
+        <a class="secondary" href={room.screenLink} target="_blank" rel="noopener">Экран для ТВ</a>
+        <button type="button" class="secondary" aria-pressed={room.effects} onClick={actions.toggleEffects}>
+            Эффекты {room.effects ? 'вкл.' : 'выкл.'}
+        </button>
+        <button type="button" class="secondary" onClick={actions.testSound}
+            disabled={!room.effects || frame.phase == 'listening'}>
+            Проверить звук
+        </button>
+    </div>
+}
+
+comp PlayerRow(member RoomMember, frame RoomSnapshot, actions HostActions) {
+    derived captain = frame.captains[member.team] == member.id
+    derived fact = member.ready ? 'факт есть' : member.test ? 'без факта' : 'ждём факт'
+
+    func changeTeam(event Event) {
+        actions.assignTeam(member.id, Number((event.currentTarget as HTMLSelectElement).value))
+    }
+
+    return <li>
+        <span><strong>{member.name}</strong>{member.test ? ' · тестовый' : ''} · {fact}</span>
+        <select aria-label={`Команда для ${member.name}`} onChange={changeTeam}>
+            {for team, name in frame.teamNames with key team {
+                    <option value={String(team)} selected={member.team == team}>{name}</option>
+                }}
+        </select>
+        <button type="button" class="secondary" disabled={captain}
+            onClick={actions.setCaptain(member.id)}>
+            {captain ? 'Капитан' : 'Сделать капитаном'}
+        </button>
+        {if member.test {
+                <button type="button" class="secondary" aria-label={`Убрать ${member.name}`}
+                    onClick={actions.removeTestPlayer(member.id)}>
+                    Убрать
+                </button>
+            }}
+    </li>
+}
+
+comp HostLobby(room DesktopRoom, frame RoomSnapshot, actions HostActions) {
+    return <div class="lobby-grid">
+        <section class="panel join-panel">
+            <h2>Вход в комнату</h2>
+            <RoomQr link={room.joinLink} description="QR для игроков" />
+            <button type="button" class="secondary" onClick={actions.copyInvite}>
+                Скопировать приглашение
+            </button>
+        </section>
+        <section class="panel">
+            <h2>{frame.players.length} из {ROOM_LIMIT} игроков</h2>
+            <p>Семейных фактов: {frame.factCount}</p>
+            <div class="controls team-controls">
+                <div class="team-score" aria-label="Игроков в командах">
+                    {for team, name in frame.teamNames with key team {
+                            <span>{name} <strong>{frame.players.filter(member => member.team == team).length}</strong></span>
+                        }}
+                </div>
+                <button type="button" class="secondary" onClick={actions.addTeam}
+                    disabled={frame.teamNames.length >= ROOM_LIMIT}>
+                    Добавить команду
+                </button>
+            </div>
+            <small>Капитаны выбирают названия с телефонов.</small>
+            <ul class="roster">
+                {for member in frame.players with key member.id {
+                        <PlayerRow member={member} frame={frame} actions={actions} />
+                    }}
+            </ul>
+            <div class="controls">
+                <button type="button" class="secondary" data-click="test-players"
+                    aria-haspopup="dialog" onClick={actions.showTestPlayers}>
+                    Тестовые игроки
+                </button>
+                <button type="button" class="secondary" onClick={actions.showSettings}>
+                    Настроить треки и фото
+                </button>
+                <button type="button" class="primary" disabled={frame.factCount < 2}
+                    onClick={actions.advance([])}>
+                    Начать угадайку
+                </button>
+            </div>
+        </section>
+    </div>
+}
+
+comp GradeChecks(marks ?Mark, tiebreak bool) {
+    state title = marks?.title ?? false
+    state artist = marks?.artist ?? false
+
+    return <>
+        <label>
+            <input type="checkbox" data-grade="title" bind:checked={title} />
+            Название
+        </label>
+        {if !tiebreak {
+            <label>
+                <input type="checkbox" data-grade="artist" bind:checked={artist} />
+                Исполнитель
+            </label>
+        }}
+    </>
+}
+
+comp MusicGrading(grade Grading, frame RoomSnapshot) {
+    derived correct = grade.key == null ? 'Мелодия ведущего' : `${grade.key.title} · ${grade.key.artist}`
+
+    return <section class="judge">
+        <p><strong>Правильный ответ</strong> {correct}</p>
+        <div class="judge-grid">
+            {for team in frame.roundTeams with key `${frame.id}:${frame.roundId}:${team}` {
+                    const vote = grade.answers[String(team)]
+                    const marks ?Mark = grade.marks[String(team)]
+                    <fieldset data-team-grade={String(team)} disabled={vote == null}>
+                        <legend>{frame.teamNames[team]}</legend>
+                        <p>{vote == null ? 'Ответа нет' : `${vote.title} · ${vote.artist}`}</p>
+                        <GradeChecks marks={marks} tiebreak={frame.tiebreak} />
+                    </fieldset>
+                }}
+        </div>
+    </section>
+}
+
+func advanceLabel(frame RoomSnapshot) string {
+    switch frame.phase {
+    case 'ready':
+        return frame.game == 1 && !frame.tiebreak ? 'Включить отрывок' : 'Открыть ответы'
+    case 'listening':
+        return 'Идёт отрывок'
+    case 'open':
+        return 'Закрыть ответы'
+    case 'closed':
+        return['Показать автора', 'Показать результат', 'Раскрыть историю'][frame.game]
+    case 'revealed':
+        return 'Дальше'
+    default:
+        return frame.game < 2 ? 'Следующая игра' : 'Завершить вечер'
+    }
+}
+
+comp HostRound(room DesktopRoom, frame RoomSnapshot, actions HostActions) {
+    ref panel
+
+    func advance() {
+        const grades TeamGrade[] = []
+        const rows = panel.querySelectorAll<HTMLElement>('[data-team-grade]:not([disabled])')
+        for row in rows {
+            grades.push({
+                    team: Number(row.dataset.teamGrade),
+                    title: row.querySelector<HTMLInputElement>('[data-grade="title"]')?.checked ?? false,
+                    artist: row.querySelector<HTMLInputElement>('[data-grade="artist"]')?.checked ?? false
+                })
+        }
+        actions.advance(grades)
+    }
+
+    return <section class="panel" ref={panel}>
+        <header class="control-row">
+            <div>
+                <h2>{GAME_NAMES[frame.game]}</h2>
+                <p>{
+                        frame.phase == 'gameOver'
+                        ? 'Итоги игры' : roundLabel(frame.game, frame.round, frame.count, frame.tiebreak)
+                    }{frame.phase == 'gameOver' ? '' : ` · ответов ${frame.submitted}`}</p>
+            </div>
+            <RoundClock room={room} frame={frame} />
+        </header>
+        {if frame.prompt != '' && frame.phase != 'gameOver' {
+                <p class="host-prompt">{frame.prompt}</p>
+            }}
+        {if frame.phase == 'gameOver' {
+                <GameScores frame={frame} game={frame.game} />
+            }}
+        {if frame.grading != null {
+                <MusicGrading grade={frame.grading} frame={frame} />
+            }}
+        <div class="controls action-row">
+            {if frame.phase != 'gameOver' {
+                    <button type="button" class="secondary" disabled={room.locked}
+                        onClick={actions.skipGame(frame.roundId)}>Пропустить игру</button>
+                }}
+            {if frame.canTiebreak {
+                    <button type="button" class="secondary" onClick={actions.tiebreak}>Тай-брейк</button>
+                }}
+            <button type="button" class="primary" disabled={room.locked || frame.phase == 'listening'}
+                onClick={advance}>{advanceLabel(frame)}</button>
+        </div>
+    </section>
+}
+
+comp HostRoom(room DesktopRoom, frame RoomSnapshot, actions HostActions) {
+    return <div class="host-shell">
+        <h1>Пульт ведущего</h1>
+        <HostTools room={room} frame={frame} actions={actions} />
+        {if frame.phase == 'lobby' {
+                <HostLobby room={room} frame={frame} actions={actions} />
+            } else if frame.phase == 'finished' {
+                <h2 class="score-host-final-title">Итоги вечера</h2>
+                <FinalScores frame={frame} />
+                <div class="action-row">
+                    <button type="button" class="primary" onClick={actions.newRoom}>Новая комната</button>
+                </div>
+            } else {
+                <HostRound room={room} frame={frame} actions={actions} />
+            }}
+    </div>
+}
+
+export comp HostScreen(room DesktopRoom, api string, actions HostActions) {
+    return <>
+        {if room.frame != null {
+                <HostRoom room={room} frame={room.frame as RoomSnapshot} actions={actions} />
+            } else {
+                <Welcome api={api} create={actions.create} />
+            }}
+    </>
+}

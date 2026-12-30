@@ -1,208 +1,281 @@
 import { createHash, timingSafeEqual } from 'node:crypto'
-import { Storage, storeGuestPhoto, loadGuestPhoto, deleteGuestPhoto } from './storage.rk'
+import { Storage, storeGuestPhoto, loadGuestPhoto, deleteGuestPhoto, photoBytes } from './storage.rk'
 import { secret } from './game.rk'
+import { jsonObject } from './json-body.rk'
 
-const pinWindow = 10 * 60 * 1000
-const pinAttempts = 6
-const sessionDuration = 45 * 60 * 1000
-
-func reply(payload any, status number, extra { [string]: string }) Response {
-  return Response.json(payload, { status, headers: { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', ...extra } })
+interface BlobPath {
+    pathname string
 }
 
-func problem(message string, status number) Response { return reply({ error: message }, status, {}) }
+interface PinLock {
+    expires number
+    failures number
+}
+
+interface StoredGuestPhoto {
+    mime string
+    photo Uint8Array | ArrayBuffer
+    pathname ?string
+}
+
+const PIN_WINDOW_MS = 10 * 60 * 1000
+const PIN_ATTEMPTS = 6
+const SESSION_DURATION_MS = 45 * 60 * 1000
+
+func reply(payload unknown, status number, extra {[string]: string }) Response {
+    return Response.json(payload, { status, headers: { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', ...extra } })
+}
+
+func problem(message string, status number) Response {
+    return reply({ error: message }, status, {})
+}
 
 func matches(value string, expected string) bool {
-  const provided = Buffer.from(value)
-  const known = Buffer.from(expected)
-  return provided.length == known.length && timingSafeEqual(provided, known)
+    const provided = Buffer.from(value)
+    const known = Buffer.from(expected)
+    return provided.length == known.length && timingSafeEqual(provided, known)
 }
 
 func bearer(request Request) string {
-  const authorization = request.headers.get('authorization') ?? ''
-  return authorization.startsWith('Bearer ') ? authorization.slice(7) : ''
+    const authorization = request.headers.get('authorization') ?? ''
+    return authorization.startsWith('Bearer ') ? authorization.slice(7) : ''
 }
 
 func field(form FormData, key string, label string, limit number, required bool) string {
-  const entry = form.get(key)
-  const value = typeof entry == 'string' ? entry.trim() : ''
-  if value.length > limit || (required && value == '') {
-    throw Object.assign(new Error(`Проверьте поле «${label}» (до ${limit} символов).`), { cause: 'intake-input' })
-  }
-  return value
+    const entry = form.get(key)
+    const value = typeof entry == 'string' ? entry.trim() : ''
+    if value.length > limit || (required && value == '') {
+        throw Object.assign(new Error(`Проверьте поле «${label}» (до ${limit} символов).`), { cause: 'intake-input' })
+    }
+    return value
 }
 
-func tokenKey(token string) string { return createHash('sha256').update(token).digest('hex') }
+func tokenKey(token string) string {
+    return createHash('sha256').update(token).digest('hex')
+}
 
 func pinBlocked(expires number, now number) Response {
-  const wait = Math.max(1, Math.ceil((expires - now) / 1000))
-  return reply({ error: `Слишком много попыток. Повторите через ${Math.ceil(wait / 60)} мин.` }, 429, { 'retry-after': String(wait) })
+    const wait = Math.max(1, Math.ceil((expires - now) / 1000))
+    return reply({ error: `Слишком много попыток. Повторите через ${Math.ceil(wait / 60)} мин.` }, 429, { 'retry-after': String(wait) })
 }
 
-const knownLetter = 'SELECT id FROM guest_submissions WHERE id = ?1 UNION ALL SELECT id FROM guest_deleted_submissions WHERE id = ?1'
-const blobPath = 'SELECT pathname FROM guest_photo_blobs WHERE id = ?'
-const insertLetter = `INSERT INTO guest_submissions (id, created, payload, mime, photo)
+const KNOWN_LETTER_SQL = 'SELECT id FROM guest_submissions WHERE id = ?1 UNION ALL SELECT id FROM guest_deleted_submissions WHERE id = ?1'
+const BLOB_PATH_SQL = 'SELECT pathname FROM guest_photo_blobs WHERE id = ?'
+const INSERT_LETTER_SQL = `INSERT INTO guest_submissions (id, created, payload, mime, photo)
   SELECT ?1, ?2, ?3, ?4, ?5 WHERE NOT EXISTS (SELECT 1 FROM guest_deleted_submissions WHERE id = ?1)
   AND (SELECT COUNT(*) FROM guest_submissions) < 60
   ON CONFLICT(id) DO NOTHING`
 
 export func createIntake(db Storage, signature func(Uint8Array, string) bool) func(Request, string) Promise<Response> {
-  const pin = Bun.env.PARTY_SOLUTIONS_PIN ?? ''
-  const invite = Bun.env.PARTY_ANSWERS_KEY ?? ''
-  const enabled = /^\d{4}$/.test(pin) && /^[a-f0-9]{36}$/.test(invite)
+    const pin = Bun.env.PARTY_SOLUTIONS_PIN ?? ''
+    const invite = Bun.env.PARTY_ANSWERS_KEY ?? ''
+    const enabled = /^\d{4}$/.test(pin) && /^[a-f0-9]{36}$/.test(invite)
 
-  async func savePhoto(id string, payload string, mime string, bytes Uint8Array) number {
-    const now = Date.now()
-    if !db.cloud { return await db.run(insertLetter, [id, now, payload, mime, bytes]) }
-    const pathname = await storeGuestPhoto(`guest-letters/${id}/photo`, bytes, mime)
-    let added = 0
-    try {
-      const result = await db.batch([
-        { sql: insertLetter, args: [id, now, payload, mime, new Uint8Array(0)] },
-        { sql: 'INSERT INTO guest_photo_blobs (id, pathname) SELECT ?, ? WHERE changes() = 1', args: [id, pathname] },
-      ])
-      added = result[0]
-    } catch failure {
-      // A transport error may arrive after the transaction committed.
-      try {
-        const linked = await db.get(blobPath, [id])
-        if linked?.pathname != pathname { await deleteGuestPhoto(pathname) }
-      } catch {}
-      throw failure
+    async func savePhoto(id string, payload string, mime string, bytes Uint8Array) number {
+        const now = Date.now()
+        if!db.cloud {
+            return await db.run(INSERT_LETTER_SQL,[id, now, payload, mime, bytes])
+        }
+        const pathname = await storeGuestPhoto(`guest-letters/${id}/photo`, bytes, mime)
+        let added = 0
+        try {
+            const result = await db.batch([
+                    { sql: INSERT_LETTER_SQL, args:[id, now, payload, mime, new Uint8Array(0)] },
+                    { sql: 'INSERT INTO guest_photo_blobs (id, pathname) SELECT ?, ? WHERE changes() = 1', args:[id, pathname] }
+                ])
+            added = result[0]
+        } catch failure {
+            // A transport error may arrive after the transaction committed.
+            try {
+                const linked = await db.get(BLOB_PATH_SQL,[id])
+                if linked?.pathname != pathname {
+                    await deleteGuestPhoto(pathname)
+                }
+            } catch {}
+            throw failure
+        }
+        if added == 0 {
+            await deleteGuestPhoto(pathname)
+        }
+        return added
     }
-    if added == 0 { await deleteGuestPhoto(pathname) }
-    return added
-  }
 
-  async func deleteAnswer(id string) {
-    const photo = await db.get(blobPath, [id])
-    if photo != null { await deleteGuestPhoto(photo.pathname) }
-    await db.batch([
-      { sql: 'INSERT OR IGNORE INTO guest_deleted_submissions (id) SELECT id FROM guest_submissions WHERE id = ?', args: [id] },
-      { sql: 'DELETE FROM guest_photo_blobs WHERE id = ?', args: [id] },
-      { sql: 'DELETE FROM guest_submissions WHERE id = ?', args: [id] },
-    ])
-  }
+    async func deleteAnswer(id string) {
+        const photo = await db.get(BLOB_PATH_SQL,[id]) as ?BlobPath
+        if photo != null {
+            await deleteGuestPhoto(photo.pathname)
+        }
+        await db.batch([
+                { sql: 'INSERT OR IGNORE INTO guest_deleted_submissions (id) SELECT id FROM guest_submissions WHERE id = ?', args:[id] },
+                { sql: 'DELETE FROM guest_photo_blobs WHERE id = ?', args:[id] },
+                { sql: 'DELETE FROM guest_submissions WHERE id = ?', args:[id] }
+            ])
+    }
 
-  async func submit(request Request) Response {
-    const token = bearer(request)
-    if token != '' && !matches(token, invite) { return problem('Откройте ссылку на анкету из приглашения.', 403) }
-    if !(request.headers.get('content-type') ?? '').startsWith('multipart/form-data;') {
-      if token == '' { return problem('Откройте ссылку на анкету из приглашения.', 403) }
-      return problem('Отправьте ответы через анкету.', 415)
+    async func submit(request Request) Response {
+        const token = bearer(request)
+        if token != '' && !matches(token, invite) {
+            return problem('Откройте ссылку на анкету из приглашения.', 403)
+        }
+        if!(request.headers.get('content-type') ?? '').startsWith('multipart/form-data;') {
+            if token == '' {
+                return problem('Откройте ссылку на анкету из приглашения.', 403)
+            }
+            return problem('Отправьте ответы через анкету.', 415)
+        }
+        const form, invalid = try await request.formData()
+        if invalid != null {
+            return problem('Не удалось прочитать анкету. Выберите фото заново и повторите отправку.', 400)
+        }
+        if token == '' {
+            const provided = form.get('invite')
+            if typeof provided != 'string' || provided.length != invite.length || !matches(provided, invite) {
+                return problem('Откройте ссылку на анкету из приглашения.', 403)
+            }
+        }
+        const id = form.get('id')
+        if typeof id != 'string' || !/^[a-f0-9]{36}$/.test(id) {
+            return problem('Обновите страницу анкеты и повторите отправку.', 400)
+        }
+        if (await db.get(KNOWN_LETTER_SQL,[id])) != null {
+            return reply({ ok: true }, 200, {})
+        }
+        const answers = {
+            name: field(form, 'name', 'Ваше имя', 32, true),
+            fact: field(form, 'fact', 'Факт или история', 480, true),
+            people: field(form, 'people', 'Кто на фото', 160, true),
+            scene: field(form, 'scene', 'Что происходило', 480, true),
+            ending: field(form, 'ending', 'Чем закончилось', 800, true),
+            song: field(form, 'song', 'Название песни', 120, true),
+            artist: field(form, 'artist', 'Исполнитель', 120, false)
+        }
+        const photo = form.get('photo')
+        if!(photo instanceof File) || !['image/jpeg', 'image/png', 'image/webp'].includes(photo.type) {
+            return problem('Добавьте одну фотографию в формате JPEG, PNG или WebP.', 415)
+        }
+        const photoLimit = db.cloud ? db.fileLimit : 6 * 1024 * 1024
+        if photo.size < 20 || photo.size > photoLimit {
+            return problem(`Выберите фотографию до ${db.cloud ? 4 : 6} МБ.`, 413)
+        }
+        const bytes = new Uint8Array(await photo.arrayBuffer())
+        if!signature(bytes, photo.type) {
+            return problem('Файл фотографии повреждён.', 400)
+        }
+        if (await db.get(KNOWN_LETTER_SQL,[id])) != null {
+            return reply({ ok: true }, 200, {})
+        }
+        const saved = await savePhoto(id, JSON.stringify(answers), photo.type, bytes)
+        if saved > 0 {
+            return reply({ ok: true }, 201, {})
+        }
+        if (await db.get(KNOWN_LETTER_SQL,[id])) != null {
+            return reply({ ok: true }, 200, {})
+        }
+        return problem('Приём ответов завершён. Свяжитесь с ведущим.', 409)
     }
-    const form, invalid = try await request.formData()
-    if invalid != null { return problem('Не удалось прочитать анкету. Выберите фото заново и повторите отправку.', 400) }
-    if token == '' {
-      const provided = form.get('invite')
-      if typeof provided != 'string' || provided.length != invite.length || !matches(provided, invite) {
-        return problem('Откройте ссылку на анкету из приглашения.', 403)
-      }
-    }
-    const id = form.get('id')
-    if typeof id != 'string' || !/^[a-f0-9]{36}$/.test(id) { return problem('Обновите страницу анкеты и повторите отправку.', 400) }
-    if (await db.get(knownLetter, [id])) != null { return reply({ ok: true }, 200, {}) }
-    const answers = {
-      name: field(form, 'name', 'Ваше имя', 32, true),
-      fact: field(form, 'fact', 'Факт или история', 480, true),
-      people: field(form, 'people', 'Кто на фото', 160, true),
-      scene: field(form, 'scene', 'Что происходило', 480, true),
-      ending: field(form, 'ending', 'Чем закончилось', 800, true),
-      song: field(form, 'song', 'Название песни', 120, true),
-      artist: field(form, 'artist', 'Исполнитель', 120, false),
-    }
-    const photo = form.get('photo')
-    if !(photo instanceof File) || !['image/jpeg', 'image/png', 'image/webp'].includes(photo.type) {
-      return problem('Добавьте одну фотографию в формате JPEG, PNG или WebP.', 415)
-    }
-    const photoLimit = db.cloud ? db.fileLimit : 6 * 1024 * 1024
-    if photo.size < 20 || photo.size > photoLimit { return problem(`Выберите фотографию до ${db.cloud ? 4 : 6} МБ.`, 413) }
-    const bytes = new Uint8Array(await photo.arrayBuffer())
-    if !signature(bytes, photo.type) { return problem('Файл фотографии повреждён.', 400) }
-    if (await db.get(knownLetter, [id])) != null { return reply({ ok: true }, 200, {}) }
-    const saved = await savePhoto(id, JSON.stringify(answers), photo.type, bytes)
-    if saved > 0 { return reply({ ok: true }, 201, {}) }
-    if (await db.get(knownLetter, [id])) != null { return reply({ ok: true }, 200, {}) }
-    return problem('Приём ответов завершён. Свяжитесь с ведущим.', 409)
-  }
 
-  async func login(request Request) Response {
-    const content = await request.text()
-    if content.length > 128 { return problem('Введите четырёхзначный PIN.', 400) }
-    const form any = JSON.parse(content)
-    const value = form?.pin
-    if typeof value != 'string' || !/^\d{4}$/.test(value) { return problem('Введите четырёхзначный PIN.', 400) }
-    const now = Date.now()
-    const lock = await db.get('SELECT failures, expires FROM guest_pin_lock WHERE slot = 1', [])
-    if lock != null && lock.expires > now && lock.failures >= pinAttempts { return pinBlocked(Number(lock.expires), now) }
-    if !matches(value, pin) {
-      const updated = await db.get(`INSERT INTO guest_pin_lock (slot, failures, expires) VALUES (1, 1, ?1)
+    async func login(request Request) Response {
+        const content = await request.text()
+        if content.length > 128 {
+            return problem('Введите четырёхзначный PIN.', 400)
+        }
+        const form = jsonObject(JSON.parse(content))
+        const value = form?.pin
+        if typeof value != 'string' || !/^\d{4}$/.test(value) {
+            return problem('Введите четырёхзначный PIN.', 400)
+        }
+        const now = Date.now()
+        const lock = await db.get('SELECT failures, expires FROM guest_pin_lock WHERE slot = 1',[]) as ?PinLock
+        if lock != null && lock.expires > now && lock.failures >= PIN_ATTEMPTS {
+            return pinBlocked(Number(lock.expires), now)
+        }
+        if!matches(value, pin) {
+            const updated = await db.get(`INSERT INTO guest_pin_lock (slot, failures, expires) VALUES (1, 1, ?1)
         ON CONFLICT(slot) DO UPDATE SET
           failures = CASE WHEN expires <= ?2 THEN 1 ELSE failures + 1 END,
           expires = CASE WHEN expires <= ?2 THEN ?1 ELSE expires END
         WHERE expires <= ?2 OR failures < ?3
-        RETURNING expires`, [now + pinWindow, now, pinAttempts])
-      if updated == null {
-        const current = await db.get('SELECT expires FROM guest_pin_lock WHERE slot = 1', [])
-        return pinBlocked(Number(current?.expires ?? now + pinWindow), now)
-      }
-      return problem('Неверный PIN.', 403)
-    }
-    const token = secret()
-    const result = await db.batch([
-      { sql: 'DELETE FROM guest_sessions WHERE expires <= ?', args: [now] },
-      { sql: `INSERT INTO guest_sessions (token, expires) SELECT ?1, ?2
+        RETURNING expires`,[now + PIN_WINDOW_MS, now, PIN_ATTEMPTS])
+            if updated == null {
+                const current = await db.get('SELECT expires FROM guest_pin_lock WHERE slot = 1',[])
+                return pinBlocked(Number(current?.expires ?? now + PIN_WINDOW_MS), now)
+            }
+            return problem('Неверный PIN.', 403)
+        }
+        const token = secret()
+        const result = await db.batch([
+                { sql: 'DELETE FROM guest_sessions WHERE expires <= ?', args:[now] },
+                { sql: `INSERT INTO guest_sessions (token, expires) SELECT ?1, ?2
           WHERE NOT EXISTS (SELECT 1 FROM guest_pin_lock WHERE slot = 1 AND expires > ?3 AND failures >= ?4)`,
-        args: [tokenKey(token), now + sessionDuration, now, pinAttempts] },
-      { sql: 'DELETE FROM guest_pin_lock WHERE slot = 1 AND EXISTS (SELECT 1 FROM guest_sessions WHERE token = ?)', args: [tokenKey(token)] },
-    ])
-    if result[1] == 0 {
-      const current = await db.get('SELECT expires FROM guest_pin_lock WHERE slot = 1', [])
-      return pinBlocked(Number(current?.expires ?? now + pinWindow), now)
+                    args:[tokenKey(token), now + SESSION_DURATION_MS, now, PIN_ATTEMPTS] },
+                { sql: 'DELETE FROM guest_pin_lock WHERE slot = 1 AND EXISTS (SELECT 1 FROM guest_sessions WHERE token = ?)', args:[tokenKey(token)] }
+            ])
+        if result[1] == 0 {
+            const current = await db.get('SELECT expires FROM guest_pin_lock WHERE slot = 1',[])
+            return pinBlocked(Number(current?.expires ?? now + PIN_WINDOW_MS), now)
+        }
+        return reply({ token, invite }, 200, {})
     }
-    return reply({ token, invite }, 200, {})
-  }
 
-  async func dispatch(request Request, path string) Response {
-    if !enabled { return problem('Анкета пока недоступна.', 503) }
-    try {
-      if path == '/api/answers' && request.method == 'POST' { return await submit(request) }
-      if path == '/api/solutions/login' && request.method == 'POST' { return await login(request) }
-      const token = bearer(request)
-      const session = token != '' ? await db.get('SELECT expires FROM guest_sessions WHERE token = ? AND expires > ?', [tokenKey(token), Date.now()]) : null
-      if session == null { return problem('Введите PIN, чтобы открыть ответы.', 401) }
-      if path == '/api/solutions/logout' && request.method == 'POST' {
-        await db.run('DELETE FROM guest_sessions WHERE token = ?', [tokenKey(token)])
-        return reply({ ok: true }, 200, {})
-      }
-      if path == '/api/solutions' && request.method == 'GET' {
-        const rows = await db.all('SELECT id, created, payload FROM guest_submissions ORDER BY created DESC, id DESC', [])
-        const answers = rows.map(row => {
-          const fields any = JSON.parse(row.payload)
-          return { id: row.id, created: row.created, ...fields }
-        })
-        return reply({ answers }, 200, {})
-      }
-      const answer = path.match(/^\/api\/solutions\/([a-f0-9]{36})$/)
-      if answer != null && request.method == 'DELETE' {
-        await deleteAnswer(answer[1])
-        return reply({ ok: true }, 200, {})
-      }
-      const match = path.match(/^\/api\/solutions\/photos\/([a-f0-9]{36})$/)
-      if match != null && request.method == 'GET' {
-        const photo = await db.get(`SELECT guest_submissions.mime, guest_submissions.photo, guest_photo_blobs.pathname
-          FROM guest_submissions LEFT JOIN guest_photo_blobs USING (id) WHERE guest_submissions.id = ?`, [match[1]])
-        if photo == null { return problem('Фотография не найдена.', 404) }
-        const image = photo.pathname == null ? photo.photo : await loadGuestPhoto(photo.pathname)
-        if image == null { return problem('Фотография не найдена.', 404) }
-        return new Response(image, { headers: { 'content-type': photo.mime, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'cross-origin-resource-policy': 'same-origin' } })
-      }
-      return problem('Такого адреса нет.', 404)
-    } catch failure {
-      if failure instanceof Error && failure.cause == 'intake-input' { return problem(failure.message, 400) }
-      if failure instanceof SyntaxError { return problem('Проверьте данные и повторите отправку.', 400) }
-      return problem('Не удалось обработать запрос. Попробуйте ещё раз.', 500)
+    async func dispatch(request Request, path string) Response {
+        if!enabled {
+            return problem('Анкета пока недоступна.', 503)
+        }
+        try {
+            if path == '/api/answers' && request.method == 'POST' {
+                return await submit(request)
+            }
+            if path == '/api/solutions/login' && request.method == 'POST' {
+                return await login(request)
+            }
+            const token = bearer(request)
+            const session = token != '' ? await db.get('SELECT expires FROM guest_sessions WHERE token = ? AND expires > ?',[tokenKey(token), Date.now()]) : null
+            if session == null {
+                return problem('Введите PIN, чтобы открыть ответы.', 401)
+            }
+            if path == '/api/solutions/logout' && request.method == 'POST' {
+                await db.run('DELETE FROM guest_sessions WHERE token = ?',[tokenKey(token)])
+                return reply({ ok: true }, 200, {})
+            }
+            if path == '/api/solutions' && request.method == 'GET' {
+                const rows = await db.all('SELECT id, created, payload FROM guest_submissions ORDER BY created DESC, id DESC',[])
+                const answers = rows.map(row => {
+                        const fields = jsonObject(JSON.parse(String(row.payload)))
+                        if fields == null {
+                            throw new Error('В базе сохранена некорректная анкета.')
+                        }
+                        return { id: row.id, created: row.created, ...fields }
+                    })
+                return reply({ answers }, 200, {})
+            }
+            const answer = path.match(/^\/api\/solutions\/([a-f0-9]{36})$/)
+            if answer != null && request.method == 'DELETE' {
+                await deleteAnswer(answer[1])
+                return reply({ ok: true }, 200, {})
+            }
+            const match = path.match(/^\/api\/solutions\/photos\/([a-f0-9]{36})$/)
+            if match != null && request.method == 'GET' {
+                const photo = await db.get(`SELECT guest_submissions.mime, guest_submissions.photo, guest_photo_blobs.pathname
+          FROM guest_submissions LEFT JOIN guest_photo_blobs USING (id) WHERE guest_submissions.id = ?`,[match[1]]) as ?StoredGuestPhoto
+                if photo == null {
+                    return problem('Фотография не найдена.', 404)
+                }
+                const image = photo.pathname == null ? photoBytes(photo.photo) : await loadGuestPhoto(photo.pathname)
+                if image == null {
+                    return problem('Фотография не найдена.', 404)
+                }
+                return new Response(image, { headers: { 'content-type': photo.mime, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'cross-origin-resource-policy': 'same-origin' } })
+            }
+            return problem('Такого адреса нет.', 404)
+        } catch failure {
+            if failure instanceof Error && failure.cause == 'intake-input' {
+                return problem(failure.message, 400)
+            }
+            if failure instanceof SyntaxError {
+                return problem('Проверьте данные и повторите отправку.', 400)
+            }
+            return problem('Не удалось обработать запрос. Попробуйте ещё раз.', 500)
+        }
     }
-  }
-  return dispatch
+    return dispatch
 }

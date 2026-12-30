@@ -1,153 +1,63 @@
+import { GlassLayer } from 'liquid-glass-rook/index.rk'
 import qrcode from 'qrcode-generator'
+import { RoomSnapshot } from '../room-protocol.rk'
 
-export const games = ['Кто из наших?', 'Музыкальный батл', 'Что было дальше?']
-export const partyName = 'Ёлка в эфире'
+export const PARTY_NAME = 'Ёлка в эфире'
 
-export func esc(value any) string {
-  return String(value ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;')
+export store DesktopRoom() {
+    public state frame ?RoomSnapshot = null
+    public state joinLink = ''
+    public state screenLink = ''
+    public state locked = false
+    public state effects = true
+    public state seconds = 0
+    public state glass = !matchMedia('(prefers-reduced-motion: reduce)').matches
+
+    public func disableGlass() {
+        glass = false
+    }
+
+    public func show(next ?RoomSnapshot, invite, tv string, transition, sound bool) {
+        joinLink = invite
+        screenLink = tv
+        locked = transition
+        effects = sound
+        frame = next
+    }
+
+    public func updateClock(left number) {
+        seconds = Math.max(0, Math.ceil(left / 1000))
+    }
 }
 
-export func makeQR(link string) string {
-  const code = qrcode(0, 'M')
-  code.addData(link)
-  code.make()
-  return code.createDataURL(7, 28)
+func makeQr(link string) string {
+    const code = qrcode(0, 'M')
+    code.addData(link)
+    code.make()
+    return code.createDataURL(7, 28)
 }
 
-func names(state any, field string) string {
-  const rows = [...state.players].sort((a, b) => b[field] - a[field])
-  return rows.map(p => `<li><span>${esc(p.name)}</span><strong>${esc(p[field])}</strong></li>`).join('')
+export comp RoomQr(link string, description string) {
+    return <img class="qr" src={makeQr(link)} alt={description} />
 }
 
-func teams(state any) string {
-  const scores = state.activeTeams.map(team => `<span>${esc(state.teamNames[team])} <strong>${esc(state.teams[team])}</strong></span>`).join('')
-  return `<div class="team-score">${scores}</div>`
+export comp RoundClock(room DesktopRoom, frame RoomSnapshot) {
+    return <>
+        {if frame.phase == 'open' || frame.phase == 'listening' {
+                <strong class="timer" data-clock>{`00:${String(room.seconds).padStart(2, '0')}`}</strong>
+            }}
+    </>
 }
 
-export func roundLabel(state any) string {
-  if state.tiebreak == true { return 'Тай-брейк' }
-  const name = ['История', 'Трек', 'Кадр'][state.game]
-  return `${name} ${Number(state.round) + 1} из ${state.count}`
-}
-
-func progress(state any) string {
-  if state.phase == 'open' || state.phase == 'listening' {
-    return '<strong class="timer" data-clock>00:00</strong>'
-  }
-  return ''
-}
-
-func result(state any) string {
-  if state.game == 1 { return teams(state) }
-  const field = state.game == 0 ? 'facts' : 'photos'
-  return `<ol class="results">${names(state, field)}</ol>`
-}
-
-func allResults(state any) string {
-  return `<div class="final-results"><section><h2>Кто из наших?</h2><ol class="results">${names(state, 'facts')}</ol></section><section><h2>Музыкальный батл</h2>${teams(state)}</section><section><h2>Что было дальше?</h2><ol class="results">${names(state, 'photos')}</ol></section></div>`
-}
-
-export func home(api string, isTV bool) string {
-  if isTV {
-    return '<div class="welcome"><h1>Экран для телевизора</h1><p>Откройте его по кнопке «Экран для ТВ» на пульте ведущего.</p></div>'
-  }
-  const serverField = `<label>Адрес сервера игры<input name="api" value="${esc(api)}" autocomplete="url" placeholder="https://…" required></label>`
-  const options = `<details><summary>Настройки подключения</summary>${api == '' ? '' : serverField}<label>Ключ ведущего<input name="key" type="password" autocomplete="current-password"></label></details>`
-  return `<div class="welcome"><div class="paper-stripe" aria-hidden="true"></div><h1>${partyName}</h1><form data-form="create">${api == '' ? serverField : ''}<button class="primary">Создать комнату</button>${options}</form></div>`
-}
-
-export func tvView(state any, joinLink string, api string) string {
-  if state.phase == 'lobby' {
-    const qr = joinLink != '' ? `<img class="qr" src="${makeQR(joinLink)}" alt="QR-код для входа в комнату"><p>Наведите камеру телефона</p>` : ''
-    return `<article class="tv-scene tv-lobby"><div><h1>${partyName}</h1>${qr}<p>${state.players.length} из 10 в комнате</p></div></article>`
-  }
-  const name = esc(games[state.game])
-  if state.phase == 'finished' {
-    return `<article class="tv-scene final-scene"><h1>С Новым годом!</h1>${allResults(state)}</article>`
-  }
-  if state.phase == 'gameOver' {
-    return `<article class="tv-scene final-scene"><h1>${name}</h1>${result(state)}</article>`
-  }
-  const header = `<header class="tv-top"><strong>${name}</strong><span>${esc(roundLabel(state))}</span></header>`
-  const revealed = state.phase == 'revealed'
-  const heading = revealed ? `<h2>${esc(state.reveal.heading)}</h2>` : ''
-  const footer = revealed ? `<span>Угадали ${state.reveal.correctCount} из ${state.reveal.total}</span>`
-    : state.phase == 'closed' ? '<span>Ответы закрыты</span>' : '<span>Ответьте с телефона</span>'
-  if state.game == 0 {
-    return `<article class="tv-scene fact-scene">${header}<div class="winter-sky" aria-hidden="true"><div class="moon"></div></div><div class="postcard">${heading}<blockquote>«${esc(state.prompt)}».</blockquote></div><footer class="tv-foot">${footer}${progress(state)}</footer><div class="snowbank" aria-hidden="true"><i></i><i></i><i></i><i></i></div></article>`
-  }
-  if state.game == 1 {
-    const musicTitle = revealed ? state.reveal.heading : state.phase == 'listening' ? 'Слушаем' : state.phase == 'closed' ? 'Проверяем ответы' : 'Угадайте песню'
-    const detail = revealed ? state.reveal.detail : state.tiebreak == true ? 'Мелодию напевает ведущий' : 'Название и исполнитель'
-    return `<article class="tv-scene concert" data-phase="${esc(state.phase)}">${header}<div class="concert-stage"><div class="record" aria-hidden="true"></div><div><h1>${esc(musicTitle)}</h1><p>${esc(detail)}</p></div></div><footer class="tv-foot">${teams(state)}${progress(state)}</footer></article>`
-  }
-  const image = state.media ? `${api}/api/media/${encodeURIComponent(state.media)}` : './album.jpg'
-  return `<article class="tv-scene album">${header}<figure><img src="${esc(image)}" alt="Фото для семейной истории"><figcaption>${revealed ? `${heading}<p>${esc(state.reveal.detail)}</p>` : `<h2>${esc(state.prompt)}</h2>`}</figcaption></figure><footer class="tv-foot">${footer}${progress(state)}</footer></article>`
-}
-
-func grading(state any) string {
-  const grade = state.grading
-  if grade == null { return '' }
-  const correct = grade.key == null ? 'Мелодия ведущего' : `${esc(grade.key.title)} · ${esc(grade.key.artist)}`
-  const boxes = state.roundTeams.map(team => {
-    const name = state.teamNames[team]
-    const vote = grade.answers[team]
-    const marks = grade.marks[team]
-    const artist = state.tiebreak == true ? '' : `<label><input type="checkbox" data-grade="artist" ${marks?.artist ? 'checked' : ''}> Исполнитель</label>`
-    return `<fieldset data-team-grade="${team}" ${vote == null ? 'disabled' : ''}><legend>${esc(name)}</legend><p>${vote == null ? 'Ответа нет' : `${esc(vote.title)} · ${esc(vote.artist)}`}</p><label><input type="checkbox" data-grade="title" ${marks?.title ? 'checked' : ''}> Название</label>${artist}</fieldset>`
-  }).join('')
-  return `<section class="judge"><p><strong>Правильный ответ</strong> ${correct}</p><div class="judge-grid">${boxes}</div></section>`
-}
-
-export func hostView(state any, joinLink string, screenLink string, effects bool, locked bool) string {
-  const tools = `<div class="controls"><a class="secondary" href="${esc(screenLink)}" target="_blank" rel="noopener">Экран для ТВ</a><button type="button" class="secondary" data-click="effects" aria-pressed="${effects}">Эффекты ${effects ? 'вкл.' : 'выкл.'}</button><button type="button" class="secondary" data-click="sound-test" ${!effects || state.phase == 'listening' ? 'disabled' : ''}>Проверить звук</button></div>`
-  const title = '<h1>Пульт ведущего</h1>'
-  if state.phase == 'lobby' {
-    const roster = state.players.map(p => {
-      const captain = state.captains[p.team] == p.id
-      const fact = p.ready ? 'факт есть' : p.test ? 'без факта' : 'ждём факт'
-      const remove = p.test
-        ? `<button type="button" class="secondary" data-click="remove-test-player" value="${esc(p.id)}" aria-label="Убрать ${esc(p.name)}">Убрать</button>` : ''
-      const options = state.teamNames.map((name, team) => `<option value="${team}" ${p.team == team ? 'selected' : ''}>${esc(name)}</option>`).join('')
-      return `<li>
-        <span><strong>${esc(p.name)}</strong>${p.test ? ' · тестовый' : ''} · ${fact}</span>
-        <select data-team-member="${esc(p.id)}" aria-label="Команда для ${esc(p.name)}">${options}</select>
-        <button type="button" class="secondary" data-captain="${esc(p.id)}" ${captain ? 'disabled' : ''}>${captain ? 'Капитан' : 'Сделать капитаном'}</button>
-        ${remove}
-      </li>`
-    }).join('')
-    const planned = state.teamNames.map((name, team) => `<span>${esc(name)} <strong>${state.players.filter(p => p.team == team).length}</strong></span>`).join('')
-    return `<div class="host-shell">${title}${tools}<div class="lobby-grid">
-      <section class="panel join-panel"><h2>Вход в комнату</h2><img class="qr" src="${makeQR(joinLink)}" alt="QR для игроков"><button type="button" class="secondary" data-click="copy">Скопировать приглашение</button></section>
-      <section class="panel">
-        <h2>${state.players.length} из 10 игроков</h2><p>Семейных фактов: ${state.factCount}</p>
-        <div class="controls team-controls">
-          <div class="team-score" aria-label="Игроков в командах">${planned}</div>
-          <button type="button" class="secondary" data-click="add-team" ${state.teamNames.length >= 10 ? 'disabled' : ''}>Добавить команду</button>
-        </div>
-        <small>Капитаны выбирают названия с телефонов.</small>
-        <ul class="roster">${roster}</ul>
-        <div class="controls">
-          <button type="button" class="secondary" data-click="test-players" aria-haspopup="dialog">Тестовые игроки</button>
-          <button type="button" class="secondary" data-click="settings">Настроить треки и фото</button>
-          <button type="button" class="primary" data-click="advance" ${state.factCount < 2 ? 'disabled' : ''}>Начать угадайку</button>
-        </div>
-      </section>
-    </div></div>`
-  }
-  if state.phase == 'finished' { return `<div class="host-shell">${title}${tools}${allResults(state)}<div class="action-row"><button type="button" class="primary" data-click="new-room">Новая комната</button></div></div>` }
-  const phase = state.phase
-  const button = phase == 'ready' ? state.game == 1 && state.tiebreak != true ? 'Включить отрывок' : 'Открыть ответы'
-    : phase == 'listening' ? 'Идёт отрывок' : phase == 'open' ? 'Закрыть ответы'
-    : phase == 'closed' ? state.game == 0 ? 'Показать автора' : state.game == 1 ? 'Показать результат' : 'Раскрыть историю'
-    : phase == 'revealed' ? 'Дальше' : state.game < 2 ? 'Следующая игра' : 'Завершить вечер'
-  const tie = state.canTiebreak == true
-    ? '<button type="button" class="secondary" data-click="tiebreak">Тай-брейк</button>' : ''
-  return `<div class="host-shell">${title}${tools}<section class="panel"><header class="control-row"><div><h2>${esc(games[state.game])}</h2><p>${phase == 'gameOver' ? 'Итоги игры' : esc(roundLabel(state))} · ответов ${state.submitted}</p></div>${progress(state)}</header>${state.prompt ? `<p class="host-prompt">${esc(state.prompt)}</p>` : ''}${phase == 'gameOver' ? result(state) : ''}${grading(state)}<div class="controls action-row">${tie}<button type="button" class="primary" data-click="advance" ${locked || phase == 'listening' ? 'disabled' : ''}>${esc(button)}</button></div></section></div>`
-}
-
-export func editorView(draft any, trackFiles any, photoFiles any) string {
-  const tracks = draft.tracks.map((track, i) => `<fieldset><legend>Трек ${i + 1}</legend><label>Название<input name="track-title-${i}" maxlength="100" value="${esc(track.title)}" required></label><label>Исполнитель<input name="track-artist-${i}" maxlength="100" value="${esc(track.artist)}" required></label><label>Отрывок с Макбука<input type="file" accept="audio/*" data-track-file="${i}"><small>${esc(trackFiles.get(i)?.name ?? 'Есть демонстрационная мелодия')}</small></label></fieldset>`).join('')
-  const photos = draft.photos.map((photo, i) => `<fieldset><legend>Кадр ${i + 1}</legend><label>Фото<input type="file" accept="image/jpeg,image/png,image/webp" data-photo-file="${i}"><small>${esc(photoFiles.get(i)?.name ?? (photo.media ? 'Фото загружено' : 'Есть демонстрационный кадр'))}</small></label><label>Вопрос<input name="photo-question-${i}" maxlength="180" value="${esc(photo.question)}" required></label>${photo.options.map((option, j) => `<label>Вариант ${j + 1}<input name="photo-option-${i}-${j}" maxlength="120" value="${esc(option)}" required></label>`).join('')}<label>Правильный вариант<select name="photo-answer-${i}">${[0, 1, 2].map(n => `<option value="${n}" ${photo.answer == n ? 'selected' : ''}>${n + 1}</option>`).join('')}</select></label><label>Продолжение истории<textarea name="photo-story-${i}" maxlength="800" required>${esc(photo.story)}</textarea></label></fieldset>`).join('')
-  return `<form data-form="settings"><header class="control-row"><h2 id="settings-title">Настройка игр</h2><button type="button" class="secondary" data-click="close-settings">Закрыть</button></header><p>Отрывки звучат с этого Макбука. Фото загружаются в комнату.</p><p data-dialog-status role="status" hidden></p><details open><summary>Треки · ${draft.tracks.length} из 12</summary>${tracks}<div class="controls"><button type="button" class="secondary" data-click="add-track" ${draft.tracks.length >= 12 ? 'disabled' : ''}>Добавить трек</button><button type="button" class="secondary" data-click="remove-track" ${draft.tracks.length <= 1 ? 'disabled' : ''}>Убрать последний</button></div></details><details><summary>Фотоистории · ${draft.photos.length} из 5</summary>${photos}<div class="controls"><button type="button" class="secondary" data-click="add-photo" ${draft.photos.length >= 5 ? 'disabled' : ''}>Добавить историю</button><button type="button" class="secondary" data-click="remove-photo" ${draft.photos.length <= 1 ? 'disabled' : ''}>Убрать последнюю</button></div></details><button class="primary">Сохранить настройки</button></form>`
+export comp TeamScores(room DesktopRoom, frame RoomSnapshot) {
+    return <div class="team-score">
+        {for team in frame.activeTeams with key team {
+                <span class="tv-glass tv-badge" data-glass-host>
+                    {if room.glass {
+                        <GlassLayer swell={false} pull={false} tint={0.3} live={true} />
+                    }}
+                    {frame.teamNames[team]} <strong>{frame.teams[team]}</strong>
+                </span>
+            }}
+    </div>
 }

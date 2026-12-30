@@ -1,0 +1,12 @@
+export type JsonObject {[string]: unknown }
+
+export func jsonArray(value unknown) unknown[] {
+    return Array.isArray(value) ? value : []
+}
+
+export func jsonObject(value unknown) ?JsonObject {
+    if value == null || typeof value != 'object' {
+        return null
+    }
+    return value as JsonObject
+}

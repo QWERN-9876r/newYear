@@ -1,0 +1,57 @@
+const AWARD_DURATION_MS = 2200
+
+export interface AwardRow {
+    points number
+    team string
+}
+
+interface ScoreAward {
+    label string
+    rows AwardRow[]
+}
+
+export store ScoreFeedback() {
+    public state award ?ScoreAward = null
+    let timer = 0
+
+    public func hide() {
+        clearTimeout(timer)
+        award = null
+    }
+
+    public func show(label string, rows AwardRow[]) {
+        hide()
+        award = { label, rows }
+        timer = window.setTimeout(hide, AWARD_DURATION_MS)
+    }
+}
+
+comp AwardContent(award ScoreAward) {
+    derived columns = Math.min(award.rows.length, 5)
+
+    return <>
+        <p>{award.label}</p>
+        <section class={columns > 1 ? 'group' : ''} style={`--award-columns:${columns}`}>
+            {for row in award.rows {
+                    <div>
+                        <strong>+{row.points}</strong>
+                        <span>{row.points == 1 ? 'балл' : 'балла'}</span>
+                        {if row.team != '' {
+                                <small>{row.team}</small>
+                            }}
+                    </div>
+                }}
+        </section>
+    </>
+}
+
+export comp ScoreOverlay(feedback ScoreFeedback) {
+    return <div id="award" aria-hidden="true" hidden={feedback.award == null}>
+        <div class="award-rays"></div>
+        <div class="award-body">
+            {if feedback.award != null {
+                    <AwardContent award={feedback.award as ScoreAward} />
+                }}
+        </div>
+    </div>
+}

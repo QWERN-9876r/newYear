@@ -7,8 +7,9 @@
       "dependencies": {
         "@libsql/client": "^0.18.0",
         "@vercel/blob": "^2.9.0",
+        "liquid-glass-rook": "0.1.0",
         "qrcode-generator": "1.4.4",
-        "rooklang": "1.0.0",
+        "rooklang": "1.2.0",
       },
       "devDependencies": {
         "@types/bun": "1.4.4",
@@ -86,6 +87,8 @@
 
     "libsql": ["libsql@0.5.29", "", { "dependencies": { "@neon-rs/load": "^0.0.4", "detect-libc": "2.0.2" }, "optionalDependencies": { "@libsql/darwin-arm64": "0.5.29", "@libsql/darwin-x64": "0.5.29", "@libsql/linux-arm-gnueabihf": "0.5.29", "@libsql/linux-arm-musleabihf": "0.5.29", "@libsql/linux-arm64-gnu": "0.5.29", "@libsql/linux-arm64-musl": "0.5.29", "@libsql/linux-x64-gnu": "0.5.29", "@libsql/linux-x64-musl": "0.5.29", "@libsql/win32-x64-msvc": "0.5.29" }, "os": [ "linux", "win32", "darwin", ], "cpu": [ "arm", "x64", "arm64", ] }, "sha512-8lMP8iMgiBzzoNbAPQ59qdVcj6UaE/Vnm+fiwX4doX4Narook0a4GPKWBEv+CR8a1OwbfkgL18uBfBjWdF0Fzg=="],
 
+    "liquid-glass-rook": ["liquid-glass-rook@0.1.0", "", { "peerDependencies": { "rooklang": "^1.0.1" } }, "sha512-dwEW2I3j9o9dTKTH1h+SYiClfd/0SGOH3pO5LihedoNDp6Qm8Etklcl+xd20AT7AMZTTmfw37UnqxiLquezmaQ=="],
+
     "merge-stream": ["merge-stream@2.0.0", "", {}, "sha512-abv/qOcuPfk3URPfDzmZU1LKmuw8kT+0nIHvKrKgFrwifol/doWcdA4ZqsWQ8ENrFKkd67Mfpo/LovbIUsbt3w=="],
 
     "mimic-fn": ["mimic-fn@2.1.0", "", {}, "sha512-OqbOk5oEQeAZ8WXWydlu9HJjz9WVdEIvamMCcXmuqUYjTknH/sqsWvhQ3vgwKFRR1HpjvNBKQ37nbJgYzGqGcg=="],
@@ -104,7 +107,7 @@
 
     "retry": ["retry@0.13.1", "", {}, "sha512-XQBQ3I8W1Cge0Seh+6gjj03LbmRFWuoszgK9ooCpwYIrhhoO80pfq4cUkU5DkknwfOfFteRwlZ56PYOGYyFWdg=="],
 
-    "rooklang": ["rooklang@1.0.0", "", { "dependencies": { "typescript": "^6.0.3" }, "peerDependencies": { "prettier": ">=3", "vite": ">=5", "webpack": ">=5" }, "optionalPeers": ["prettier", "vite", "webpack"], "bin": { "rook": "dist/cli.js" } }, "sha512-flURnBeALL5E9fJYoEmKukNIDnwKXzWiBuI2djK5tlBc6vsVtaTmlNjlwKE7NtxhOxcWryYhl8Rz3joKK8GoyQ=="],
+    "rooklang": ["rooklang@1.2.0", "", { "dependencies": { "typescript": "^6.0.3" }, "peerDependencies": { "prettier": ">=3", "vite": ">=5", "webpack": ">=5" }, "optionalPeers": ["prettier", "vite", "webpack"], "bin": { "rook": "dist/cli.js" } }, "sha512-kw7fiW2ECbI3iP054DOBcBi4Z0uNWdMUHpdQdyhOZnkYnv2CfaBc5v12Ci/SXnPQRDm/Bh+RNzS0ZsZWm53nwA=="],
 
     "shebang-command": ["shebang-command@2.0.0", "", { "dependencies": { "shebang-regex": "^3.0.0" } }, "sha512-kHxr2zZpYtdmrN1qDjrrX/Z1rR1kG8Dx+gkpK1G4eXmvXswmcE1hTWBWYUzlraYw1/yZp6YuDY77YtvbN0dmDA=="],
 

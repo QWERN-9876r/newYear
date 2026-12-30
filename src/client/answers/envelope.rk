@@ -1,99 +1,116 @@
 import { envelopeScene } from './envelope-scene.rk'
-import { envelopeTiming } from './delivery-timing.rk'
+import { ENVELOPE_TIMING } from './delivery-timing.rk'
 import { postmarkTexture } from './postmark.rk'
 
-const vertex = `
+const VERTEX_SHADER = `
 attribute vec2 aPoint;
 void main() { gl_Position = vec4(aPoint, 0.0, 1.0); }
 `
 
 func compile(gl WebGLRenderingContext, kind number, source string) ?WebGLShader {
-  const shader = gl.createShader(kind)
-  if shader == null { return null }
-  gl.shaderSource(shader, source)
-  gl.compileShader(shader)
-  if gl.getShaderParameter(shader, gl.COMPILE_STATUS) { return shader }
-  gl.deleteShader(shader)
-  return null
+    const shader = gl.createShader(kind)
+    if shader == null {
+        return null
+    }
+    gl.shaderSource(shader, source)
+    gl.compileShader(shader)
+    if gl.getShaderParameter(shader, gl.COMPILE_STATUS) {
+        return shader
+    }
+    gl.deleteShader(shader)
+    return null
 }
 
 export async func playEnvelope(canvas HTMLCanvasElement, onStart func()) bool {
-  const imprint = postmarkTexture()
-  if imprint == null { return false }
-  const context = canvas.getContext('webgl', { alpha: false, antialias: false })
-  if context == null { return false }
-  const gl WebGLRenderingContext = context
-  const vs = compile(gl, gl.VERTEX_SHADER, vertex)
-  const fs = compile(gl, gl.FRAGMENT_SHADER, envelopeScene)
-  const program = gl.createProgram()
-  const quad = gl.createBuffer()
-  const texture = gl.createTexture()
-  if vs == null || fs == null || program == null || quad == null || texture == null {
+    const imprint = postmarkTexture()
+    if imprint == null {
+        return false
+    }
+    const context = canvas.getContext('webgl', { alpha: false, antialias: false })
+    if context == null {
+        return false
+    }
+    const gl WebGLRenderingContext = context
+    const vs = compile(gl, gl.VERTEX_SHADER, VERTEX_SHADER)
+    const fs = compile(gl, gl.FRAGMENT_SHADER, envelopeScene)
+    const program = gl.createProgram()
+    const quad = gl.createBuffer()
+    const texture = gl.createTexture()
+    if vs == null || fs == null || program == null || quad == null || texture == null {
+        gl.deleteShader(vs)
+        gl.deleteShader(fs)
+        gl.deleteProgram(program)
+        gl.deleteBuffer(quad)
+        gl.deleteTexture(texture)
+        return false
+    }
+    gl.attachShader(program, vs)
+    gl.attachShader(program, fs)
+    gl.linkProgram(program)
     gl.deleteShader(vs)
     gl.deleteShader(fs)
-    gl.deleteProgram(program)
-    gl.deleteBuffer(quad)
-    gl.deleteTexture(texture)
-    return false
-  }
-  gl.attachShader(program, vs)
-  gl.attachShader(program, fs)
-  gl.linkProgram(program)
-  gl.deleteShader(vs)
-  gl.deleteShader(fs)
-  if !gl.getProgramParameter(program, gl.LINK_STATUS) {
-    gl.deleteProgram(program)
-    gl.deleteBuffer(quad)
-    gl.deleteTexture(texture)
-    return false
-  }
-  gl.useProgram(program)
-  gl.activeTexture(gl.TEXTURE0)
-  gl.bindTexture(gl.TEXTURE_2D, texture)
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, imprint)
-  gl.uniform1i(gl.getUniformLocation(program, 'uPostmark'), 0)
-  gl.bindBuffer(gl.ARRAY_BUFFER, quad)
-  const vertices any = new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1])
-  gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW)
-  const point = gl.getAttribLocation(program, 'aPoint')
-  gl.enableVertexAttribArray(point)
-  gl.vertexAttribPointer(point, 2, gl.FLOAT, false, 0, 0)
-  const size = gl.getUniformLocation(program, 'uSize')
-  const time = gl.getUniformLocation(program, 'uTime')
-  return await new Promise(resolve => {
-    let frame = 0
-    let start = -1
-    func finish(rendered bool) {
-      clearTimeout(limit)
-      cancelAnimationFrame(frame)
-      gl.deleteBuffer(quad)
-      gl.deleteProgram(program)
-      gl.deleteTexture(texture)
-      resolve(rendered)
+    if!gl.getProgramParameter(program, gl.LINK_STATUS) {
+        gl.deleteProgram(program)
+        gl.deleteBuffer(quad)
+        gl.deleteTexture(texture)
+        return false
     }
-    const limit = window.setTimeout(() => finish(true), envelopeTiming.duration * 1000 + 150)
-    func draw(now number) {
-      if gl.isContextLost() { finish(false); return }
-      if start < 0 { start = now; onStart() }
-      const progress = Math.max(0, (now - start) / 1000)
-      if progress >= envelopeTiming.duration { finish(true); return }
-      const ratio = Math.min(window.devicePixelRatio, 1.5, 1440 / Math.max(canvas.clientWidth, canvas.clientHeight, 1))
-      const width = Math.max(1, Math.round(canvas.clientWidth * ratio))
-      const height = Math.max(1, Math.round(canvas.clientHeight * ratio))
-      if canvas.width != width || canvas.height != height {
-        canvas.width = width
-        canvas.height = height
-      }
-      gl.viewport(0, 0, width, height)
-      gl.uniform2f(size, width, height)
-      gl.uniform1f(time, progress)
-      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
-      frame = requestAnimationFrame(draw)
-    }
-    frame = requestAnimationFrame(draw)
-  })
+    gl.useProgram(program)
+    gl.activeTexture(gl.TEXTURE0)
+    gl.bindTexture(gl.TEXTURE_2D, texture)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, imprint)
+    gl.uniform1i(gl.getUniformLocation(program, 'uPostmark'), 0)
+    gl.bindBuffer(gl.ARRAY_BUFFER, quad)
+    const vertices = new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1])
+    gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW)
+    const point = gl.getAttribLocation(program, 'aPoint')
+    gl.enableVertexAttribArray(point)
+    gl.vertexAttribPointer(point, 2, gl.FLOAT, false, 0, 0)
+    const size = gl.getUniformLocation(program, 'uSize')
+    const time = gl.getUniformLocation(program, 'uTime')
+    return await new Promise(resolve => {
+            let frame = 0
+            let start = -1
+            func finish(rendered bool) {
+                clearTimeout(limit)
+                cancelAnimationFrame(frame)
+                gl.deleteBuffer(quad)
+                gl.deleteProgram(program)
+                gl.deleteTexture(texture)
+                resolve(rendered)
+            }
+            const limit = window.setTimeout(() => finish(true), ENVELOPE_TIMING.duration * 1000 + 150)
+            func draw(now number) {
+                if gl.isContextLost() {
+                    finish(false)
+                    return
+                }
+                if start < 0 {
+                    start = now
+                    onStart()
+                }
+                const progress = Math.max(0,(now - start) / 1000)
+                if progress >= ENVELOPE_TIMING.duration {
+                    finish(true)
+                    return
+                }
+                const ratio = Math.min(window.devicePixelRatio, 1.5, 1440 / Math.max(canvas.clientWidth, canvas.clientHeight, 1))
+                const width = Math.max(1, Math.round(canvas.clientWidth * ratio))
+                const height = Math.max(1, Math.round(canvas.clientHeight * ratio))
+                if canvas.width != width || canvas.height != height {
+                    canvas.width = width
+                    canvas.height = height
+                }
+                gl.viewport(0, 0, width, height)
+                gl.uniform2f(size, width, height)
+                gl.uniform1f(time, progress)
+                gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+                frame = requestAnimationFrame(draw)
+            }
+            frame = requestAnimationFrame(draw)
+        })
 }

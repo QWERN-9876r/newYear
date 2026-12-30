@@ -1,0 +1,19 @@
+export comp TestPlayersForm(add func(HTMLFormElement), close func()) {
+    ref form
+
+    func submit(event Event) {
+        event.preventDefault()
+        add(form)
+    }
+
+    return <form ref={form} data-form="add-test-player" onSubmit={submit}>
+        <header class="control-row">
+            <h2 id="test-players-title">Тестовые игроки</h2>
+            <button type="button" class="secondary" onClick={close}>Закрыть</button>
+        </header>
+        <label>Имя игрока<input name="name" maxlength={32} required /></label>
+        <label>Факт для угадайки (необязательно)<textarea name="fact" maxlength={240}></textarea></label>
+        <p data-dialog-status role="status" hidden></p>
+        <button type="submit" class="primary">Добавить игрока</button>
+    </form>
+}

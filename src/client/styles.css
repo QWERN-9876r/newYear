@@ -75,7 +75,7 @@ small, .hint { color: var(--muted); }
 .host-prompt { font: 700 clamp(20px,4vw,29px)/1.25 Georgia,serif; margin-top: 1rem; overflow-wrap: anywhere; }
 .action-row { margin-top: 1rem; }
 .judge { margin-top: 1rem; }
-.judge-grid, .final-results { display: grid; gap: .75rem; grid-template-columns: repeat(auto-fit,minmax(min(100%,210px),1fr)); }
+.judge-grid { display: grid; gap: .75rem; grid-template-columns: repeat(auto-fit,minmax(min(100%,210px),1fr)); }
 fieldset { min-width: 0; margin: .55rem 0; border: 1px solid var(--line); border-radius: 9px; }
 legend { font-weight: 750; }
 .judge label { display: flex; min-height: 44px; align-items: center; }
@@ -99,8 +99,8 @@ html[data-role="tv"] #back-snow { display: block; position: fixed; }
   position: relative; display: grid; align-content: space-between; gap: clamp(12px,2.3vh,28px);
   min-height: 100svh; padding: clamp(16px,3vw,58px) clamp(17px,5vw,96px); color: var(--cream);
 }
-.tv-lobby, .final-scene { align-content: center; justify-items: center; text-align: center; }
-.tv-lobby h1, .final-scene h1 { font: 700 clamp(42px,8vw,112px)/1 Georgia,serif; }
+.tv-lobby { align-content: center; justify-items: center; text-align: center; }
+.tv-lobby h1 { font: 700 clamp(42px,8vw,112px)/1 Georgia,serif; }
 .tv-lobby .qr { margin: 1.3rem auto .5rem; width: min(40vw,310px); }
 .tv-top, .tv-foot { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; font-size: clamp(16px,2.4vw,32px); }
 .tv-top strong { color: var(--gold); }
@@ -138,11 +138,6 @@ html[data-role="tv"] #back-snow { display: block; position: fixed; }
 .album img { width: 100%; max-height: 55svh; object-fit: contain; background: #10251c; border-radius: 5px; }
 .album figcaption { padding: .6rem; font-size: clamp(16px,2.3vw,29px); overflow-wrap: anywhere; }
 .album h2 { font: 700 clamp(24px,4vw,57px)/1.12 Georgia,serif; }
-.final-results { width: 100%; }
-.results { padding: 0; margin: .65rem auto; list-style-position: inside; width: min(100%,430px); text-align: left; }
-.results li { padding: .32rem .5rem; border-bottom: 1px solid #8a9e7660; overflow-wrap: anywhere; }
-.results strong { float: right; margin-left: .3rem; }
-
 #transition, #award { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; text-align: center; pointer-events: none; isolation: isolate; overflow: hidden; padding: 12px; }
 #transition { z-index: 11; }
 #transition canvas { z-index: -1; }

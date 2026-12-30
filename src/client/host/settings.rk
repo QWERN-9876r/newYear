@@ -1,0 +1,169 @@
+import { GameSettings, MAX_PHOTOS, MAX_TRACKS, PhotoStory, Track } from '../../room-protocol.rk'
+
+import { HostMedia, MediaKind } from './media.rk'
+
+const ANSWER_OPTIONS = [0, 1, 2]
+
+comp FileField(label, accept, fallback string, media HostMedia, kind MediaKind, index number) {
+    state fileName = media.get(kind, index)?.name ?? fallback
+
+    func select(event Event) {
+        const input = event.currentTarget as HTMLInputElement
+        const file = input.files?.[0]
+        media.set(kind, index, file ?? null)
+        fileName = file?.name ?? ''
+    }
+
+    return <label>
+        {label}<input type="file" accept={accept} onChange={select} />
+        <small>{fileName}</small>
+    </label>
+}
+
+comp TrackFields(track Track, index number, media HostMedia) {
+    return <fieldset>
+        <legend>Трек {index + 1}</legend>
+        <label>
+            Название<input name={`track-title-${index}`} maxlength={100} value={track.title} required />
+        </label>
+        <label>
+            Исполнитель<input name={`track-artist-${index}`} maxlength={100} value={track.artist} required />
+        </label>
+        <FileField label="Отрывок с Макбука" accept="audio/*" fallback="Есть демонстрационная мелодия"
+            media={media} kind="track" index={index} />
+    </fieldset>
+}
+
+comp PhotoFields(photo PhotoStory, index number, media HostMedia) {
+    state answer = String(photo.answer)
+    derived fallback = photo.media != '' ? 'Фото загружено' : 'Есть демонстрационный кадр'
+
+    return <fieldset>
+        <legend>Кадр {index + 1}</legend>
+        <FileField label="Фото" accept="image/jpeg,image/png,image/webp" fallback={fallback}
+            media={media} kind="photo" index={index} />
+        <label>
+            Вопрос<input name={`photo-question-${index}`} maxlength={180} value={photo.question} required />
+        </label>
+        {for optionIndex, option in photo.options {
+                <label>
+                    Вариант {optionIndex + 1}
+                    <input name={`photo-option-${index}-${optionIndex}`} maxlength={120} value={option} required />
+                </label>
+            }}
+        <label>
+            Правильный вариант
+            <select name={`photo-answer-${index}`} bind:value={answer}>
+                {for option in ANSWER_OPTIONS {
+                        <option value={String(option)}>{option + 1}</option>
+                    }}
+            </select>
+        </label>
+        <label>
+            Продолжение истории
+            <textarea name={`photo-story-${index}`} maxlength={800} value={photo.story} required />
+        </label>
+    </fieldset>
+}
+
+func readField(fields FormData, name string) string {
+    return String(fields.get(name) ?? '')
+}
+
+export comp SettingsEditor(
+    initial GameSettings,
+    media HostMedia,
+    save func(GameSettings),
+    close func()
+) {
+    const draft = structuredClone(initial)
+    state tracks = draft.tracks
+    state photos = draft.photos
+    ref form
+    ref tracksSection
+    ref photosSection
+
+    func collect() GameSettings {
+        const fields = new FormData(form)
+        for index, track in tracks {
+            track.title = readField(fields, `track-title-${index}`)
+            track.artist = readField(fields, `track-artist-${index}`)
+        }
+        for index, photo in photos {
+            photo.question = readField(fields, `photo-question-${index}`)
+            photo.story = readField(fields, `photo-story-${index}`)
+            photo.answer = Number(fields.get(`photo-answer-${index}`))
+            photo.options = ANSWER_OPTIONS.map(option => readField(fields, `photo-option-${index}-${option}`))
+        }
+        return { tracks, photos }
+    }
+
+    func addTrack() {
+        collect()
+        tracks.push({ title: '', artist: '' })
+        tracksSection.open = true
+        photosSection.open = false
+    }
+
+    func removeTrack() {
+        collect()
+        media.set('track', tracks.length - 1, null)
+        tracks.pop()
+        tracksSection.open = true
+        photosSection.open = false
+    }
+
+    func addPhoto() {
+        collect()
+        photos.push({ media: '', question: '', story: '', answer: 0, options:['', '', ''] })
+        tracksSection.open = false
+        photosSection.open = true
+    }
+
+    func removePhoto() {
+        collect()
+        media.set('photo', photos.length - 1, null)
+        photos.pop()
+        tracksSection.open = false
+        photosSection.open = true
+    }
+
+    func submit(event Event) {
+        event.preventDefault()
+        save(collect())
+    }
+
+    return <form ref={form} data-form="settings" onSubmit={submit}>
+        <header class="control-row">
+            <h2 id="settings-title">Настройка игр</h2>
+            <button type="button" class="secondary" onClick={close}>Закрыть</button>
+        </header>
+        <p>Отрывки звучат с этого Макбука. Фото загружаются в комнату.</p>
+        <p data-dialog-status role="status" hidden></p>
+        <details ref={tracksSection} open>
+            <summary>Треки · {tracks.length} из {MAX_TRACKS}</summary>
+            {for index, track in tracks with key index {
+                    <TrackFields track={track} index={index} media={media} />
+                }}
+            <div class="controls">
+                <button type="button" class="secondary" onClick={addTrack}
+                    disabled={tracks.length >= MAX_TRACKS}>Добавить трек</button>
+                <button type="button" class="secondary" onClick={removeTrack}
+                    disabled={tracks.length <= 1}>Убрать последний</button>
+            </div>
+        </details>
+        <details ref={photosSection}>
+            <summary>Фотоистории · {photos.length} из {MAX_PHOTOS}</summary>
+            {for index, photo in photos with key index {
+                    <PhotoFields photo={photo} index={index} media={media} />
+                }}
+            <div class="controls">
+                <button type="button" class="secondary" onClick={addPhoto}
+                    disabled={photos.length >= MAX_PHOTOS}>Добавить историю</button>
+                <button type="button" class="secondary" onClick={removePhoto}
+                    disabled={photos.length <= 1}>Убрать историю</button>
+            </div>
+        </details>
+        <button class="primary">Сохранить настройки</button>
+    </form>
+}

@@ -1,51 +1,63 @@
 import { playEnvelope } from './envelope.rk'
 import { DeliverySound } from './delivery-sound.rk'
-import { envelopeTiming, fallbackTiming } from './delivery-timing.rk'
+import { ENVELOPE_TIMING, FALLBACK_TIMING } from './delivery-timing.rk'
 import { PostalPostmark } from './postmark.rk'
 
 export comp EnvelopeDelivery(finish func(), sound DeliverySound) {
-  ref canvas
-  state fallback = false
+    ref canvas
+    state fallback = false
 
-  async func send() {
-    if !matchMedia('(prefers-reduced-motion: reduce)').matches {
-      const rendered = await playEnvelope(canvas, () => { sound.play(envelopeTiming) }).catch(() => false)
-      if !rendered {
-        sound.stop()
-        fallback = true
-        await new Promise(resolve => { window.setTimeout(resolve, fallbackTiming.duration * 1000 + 80) })
-      }
+    async func send() {
+        if!matchMedia('(prefers-reduced-motion: reduce)').matches {
+            const rendered = await playEnvelope(canvas,() => {
+                    sound.play(ENVELOPE_TIMING)
+                }).catch(() => false)
+            if!rendered {
+                sound.stop()
+                fallback = true
+                await new Promise(resolve => {
+                        window.setTimeout(resolve, FALLBACK_TIMING.duration * 1000 + 80)
+                    })
+            }
+        }
+        finish()
     }
-    finish()
-  }
 
-  func silenceWhenHidden() { if document.hidden { sound.stop() } }
-  func startFallback(event AnimationEvent) {
-    if event.target == event.currentTarget { sound.play(fallbackTiming) }
-  }
+    func silenceWhenHidden() {
+        if document.hidden {
+            sound.stop()
+        }
+    }
+    func startFallback(event AnimationEvent) {
+        if event.target == event.currentTarget {
+            sound.play(FALLBACK_TIMING)
+        }
+    }
 
-  mount {
-    document.addEventListener('visibilitychange', silenceWhenHidden)
-    defer document.removeEventListener('visibilitychange', silenceWhenHidden)
-    defer sound.stop()
-    send()
-  }
+    mount {
+        document.addEventListener('visibilitychange', silenceWhenHidden)
+        defer document.removeEventListener('visibilitychange', silenceWhenHidden)
+        defer sound.stop()
+        send()
+    }
 
-  return <div id="delivery" class="delivery" aria-hidden="true" data-fallback={fallback ? '' : null}>
-    <canvas id="delivery-canvas" ref={canvas} hidden={fallback} />
-    <div class="delivery-fallback" onAnimationStart={startFallback}>
-      <PostalPostmark />
+    return <div id="delivery" class="delivery" aria-hidden="true" data-fallback={fallback ? '' : null}>
+        <canvas id="delivery-canvas" ref={canvas} hidden={fallback} />
+        <div class="delivery-fallback" onAnimationStart={startFallback}>
+            <PostalPostmark />
+        </div>
+        <p class="delivery-caption">Письмо в пути</p>
     </div>
-    <p class="delivery-caption">Письмо в пути</p>
-  </div>
 }
 
 export comp LetterReceipt() {
-  ref title
-  mount { title.focus() }
-  return <section class="intake-card intake-receipt">
-    <PostalPostmark />
-    <h2 tabindex={-1} ref={title}>Письмо отправлено</h2>
-    <p>Ответы сохранены у ведущего. До встречи за новогодним столом!</p>
-  </section>
+    ref title
+    mount {
+        title.focus()
+    }
+    return <section class="intake-card intake-receipt">
+        <PostalPostmark />
+        <h2 tabindex={-1} ref={title}>Письмо отправлено</h2>
+        <p>Ответы сохранены у ведущего. До встречи за новогодним столом!</p>
+    </section>
 }

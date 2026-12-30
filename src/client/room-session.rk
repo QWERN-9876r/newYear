@@ -1,0 +1,179 @@
+import { RoomCommand, RoomCredentials, RoomRole, RoomSnapshot, UploadedMedia } from '../room-protocol.rk'
+
+const LOCAL_HOSTS = ['localhost', '127.0.0.1', '[::1]']
+const REQUEST_TIMEOUT_MS = 10000
+
+interface ApiError {
+    error string
+}
+
+func normalizeOrigin(value string) string {
+    const url = new URL(value)
+    const secure = location.protocol == 'https:'
+    if url.username != '' || url.password != '' ||
+    !['https:', 'http:'].includes(url.protocol) || (secure && url.protocol != 'https:') {
+        throw new Error('Для опубликованного сайта укажите HTTPS-адрес сервера игры.')
+    }
+    return url.origin
+}
+
+func startingOrigin(configuredApi string, isHost bool) string {
+    const sameOrigin = location.hostname != '' && !location.hostname.endsWith('.github.io')
+    const defaultApi = configuredApi != '' ? configuredApi : sameOrigin ? location.origin : ''
+    const savedDefault = localStorage.getItem('party-last-default-api')
+    if isHost && (configuredApi == '' || savedDefault == configuredApi) {
+        return localStorage.getItem('party-last-api') ?? defaultApi
+    }
+    return defaultApi
+}
+
+async func request<T>(api, token, path string, options RequestInit) T {
+    if api == '' {
+        throw new Error('Укажите HTTPS-адрес сервера игры.')
+    }
+    const headers = new Headers(options.headers)
+    if token != '' {
+        headers.set('authorization', `Bearer ${token}`)
+    }
+    const response = await fetch(`${api}/api${path}`, {
+            ...options,
+            headers,
+            signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+        })
+    if!(response.headers.get('content-type') ?? '').includes('application/json') {
+        throw new Error('По этому адресу нет сервера новогодней игры.')
+    }
+    const text = await response.text()
+    if!response.ok {
+        const problem, invalid = decode<ApiError>(text)
+        const message = invalid == null ? problem.error : 'Сервер не принял запрос.'
+        throw Object.assign(new Error(message), { cause: response.status })
+    }
+    const body, invalid = decode<T>(text)
+    if invalid != null {
+        throw new Error('Сервер вернул неполные данные игры.')
+    }
+    return body
+}
+
+func jsonPost(payload unknown) RequestInit {
+    return {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(payload)
+    }
+}
+
+export store RoomSession(configuredApi string) {
+    const query = new URLSearchParams(location.search)
+    const invitation = query.get('invite') ?? ''
+    const index = new URL('./', location.href)
+    public const role RoomRole = query.get('view') == 'tv' ? 'tv' : invitation != '' ? 'player' : 'host'
+    public state api = query.get('api') ?? startingOrigin(configuredApi, role == 'host')
+    public state frame ?RoomSnapshot = null
+    let room = query.get('room') ?? (role == 'host' ? localStorage.getItem('party-last-room') ?? '' : '')
+    let token = ''
+
+    public func storageKey() string {
+        return `party:${api}:${room}:${role}`
+    }
+
+    public func restore() {
+        try {
+            if api != '' {
+                api = normalizeOrigin(api)
+            }
+            if room == '' || api == '' {
+                return
+            }
+            const screenToken = new URLSearchParams(location.hash.slice(1)).get('token') ?? ''
+            token = role == 'tv' && screenToken != '' ? screenToken : localStorage.getItem(storageKey()) ?? ''
+            if role == 'tv' && screenToken != '' {
+                localStorage.setItem(storageKey(), token)
+                history.replaceState(null, '', location.pathname + location.search)
+            }
+        } catch {
+            api = ''
+        }
+    }
+
+    public func connected() bool {
+        return token != ''
+    }
+
+    public func update(snapshot RoomSnapshot) {
+        frame = snapshot
+    }
+
+    public func disconnect() {
+        localStorage.removeItem(storageKey())
+        token = ''
+        frame = null
+    }
+
+    public func reset() {
+        localStorage.removeItem('party-last-room')
+        room = ''
+        token = ''
+        frame = null
+    }
+
+    func remember(credentials RoomCredentials) {
+        room = credentials.room
+        token = credentials.token
+        localStorage.setItem(storageKey(), token)
+        if role == 'host' {
+            localStorage.setItem('party-last-room', room)
+            localStorage.setItem('party-last-api', api)
+            localStorage.setItem('party-last-default-api', configuredApi)
+        }
+    }
+
+    public func link(view 'player' | 'tv') string {
+        const credentials = frame?.connect
+        if credentials == null {
+            return ''
+        }
+        const lan = frame?.lan ?? ''
+        const useLan = view == 'player' && api == index.origin && LOCAL_HOSTS.includes(index.hostname) && lan != ''
+        const url = useLan ? new URL(lan) : new URL(index)
+        url.searchParams.set('room', room)
+        if!useLan && api != url.origin {
+            url.searchParams.set('api', api)
+        }
+        if view == 'tv' {
+            url.searchParams.set('view', 'tv')
+            url.hash = `token=${encodeURIComponent(credentials.screenToken)}`
+        } else {
+            url.searchParams.set('invite', credentials.invite)
+        }
+        return url.href
+    }
+
+    public async func create(origin, key string) {
+        api = normalizeOrigin(origin)
+        token = ''
+        remember(await request<RoomCredentials>(api, token, '/rooms', jsonPost({ key })))
+    }
+
+    public async func join(name string) {
+        const path = `/rooms/${room}/join`
+        remember(await request<RoomCredentials>(api, token, path, jsonPost({ invite: invitation, name })))
+    }
+
+    public async func fetchState() RoomSnapshot {
+        return await request<RoomSnapshot>(api, token, `/rooms/${room}/state`, {})
+    }
+
+    public async func action(command RoomCommand) RoomSnapshot {
+        return await request<RoomSnapshot>(api, token, `/rooms/${room}/action`, jsonPost(command))
+    }
+
+    public async func uploadPhoto(file File) UploadedMedia {
+        return await request<UploadedMedia>(api, token, `/rooms/${room}/media`, {
+                method: 'POST',
+                headers: { 'content-type': file.type },
+                body: file
+            })
+    }
+}

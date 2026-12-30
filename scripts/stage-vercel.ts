@@ -1,6 +1,5 @@
 import { copyFile, cp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { rook } from 'rooklang/bun';
 
 const staging = resolve(process.argv[2] ?? 'data/vercel-test');
@@ -12,15 +11,7 @@ const build = await Bun.build({
   naming: 'server.mjs',
   target: 'bun',
   packages: 'external',
-  plugins: [
-    {
-      name: 'rook-runtime-paths',
-      setup(build) {
-        build.onResolve({ filter: /^file:.*\/rooklang\/src\/runtime\// }, ({ path }) => ({ path: fileURLToPath(path) }));
-      },
-    },
-    rook(),
-  ],
+  plugins: [rook()],
 });
 if (!build.success) throw new AggregateError(build.logs, 'Rook cloud build failed');
 

@@ -1,0 +1,80 @@
+html[data-role="tv"] {
+  color-scheme: dark;
+  background: radial-gradient(ellipse at 25% 10%, #17634e, transparent 65%), var(--dark);
+}
+
+.tv-screen {
+  overflow: clip;
+  --tv-glass: linear-gradient(135deg, #ffffff21, #ffffff09 55%, #ffffff13);
+  --tv-edge: inset 0 1px 0 #ffffff40, inset 0 0 0 1px #ffffff26, 0 12px 36px #0002;
+}
+.tv-screen .tv-glass, .tv-screen .score-ranking, .tv-screen .score-winner {
+  background: var(--tv-glass);
+  box-shadow: var(--tv-edge);
+  color: var(--cream);
+  border: 0;
+  border-radius: clamp(18px, 2vw, 36px);
+}
+.tv-screen .tv-glass {
+  position: relative;
+  isolation: isolate;
+  overflow: visible;
+}
+.tv-screen .tv-badge, .tv-screen .tv-clock {
+  border-radius: 999px;
+  padding: .3em .85em;
+  font-weight: 600;
+}
+.tv-screen .tv-clock {
+  --glass-tint: var(--gold);
+  background: var(--gold);
+  color: var(--dark);
+  padding: .2em .7em;
+}
+.tv-clock .timer { padding: 0; background: none; }
+.tv-screen .tv-invite {
+  padding: clamp(20px, 4vh, 58px) clamp(24px, 5vw, 90px);
+  font-size: clamp(18px, 2vw, 34px);
+}
+.tv-invite .qr {
+  width: min(40vw, 36svh, 360px);
+  margin: 1em auto .65em;
+  border-radius: 14px;
+  padding: 10px;
+  background: #fff;
+}
+.tv-invite p:last-child { color: var(--gold); font-weight: 650; }
+.tv-screen .postcard {
+  padding: clamp(24px, 5vh, 72px) clamp(20px, 4vw, 80px);
+}
+.tv-screen .postcard h2 { color: var(--gold); }
+.tv-screen .postcard::before { border-radius: 20px 20px 0 0; }
+.tv-screen .postcard[data-long="true"] blockquote {
+  font-size: clamp(23px, min(3.1vw, 5vh), 54px);
+}
+.tv-screen .postcard[data-long="true"] h2 {
+  font-size: clamp(26px, min(4vw, 6vh), 68px);
+}
+.tv-screen .winter-sky { height: clamp(65px, 15vh, 190px); }
+.tv-screen .album figure { padding: clamp(10px, 1vw, 18px); }
+.tv-screen .album img { max-height: 48svh; border-radius: 18px; }
+.tv-screen .album figcaption { padding: .65em .5em .2em; }
+.tv-screen .album h2 { font-size: clamp(24px, min(4vw, 5vh), 57px); }
+.tv-screen .album figure[data-long="true"] img { max-height: 32svh; }
+.tv-screen .album figure[data-long="true"] h2 { font-size: clamp(20px, 3.7vh, 42px); }
+.tv-screen .album figure[data-long="true"] figcaption { font-size: clamp(16px, 2.5vh, 28px); }
+.tv-screen .team-score strong { color: var(--gold); }
+.tv-screen .score-title { padding: clamp(16px, 2vh, 32px) clamp(20px, 3vw, 54px); }
+.tv-screen .score-winner::before { display: none; }
+.tv-screen .score-winner::after { background: #ffce5240; }
+.tv-screen .score-winner :is(.score-kicker, .score-winner-total, .score-winner-note) {
+  color: var(--gold);
+}
+.tv-screen .game-scores {
+  --score-lead: #ffce5222;
+  --score-own: #ffffff15;
+}
+.tv-screen .welcome { padding: 2rem; margin-block: 5svh; }
+@media (prefers-reduced-motion: reduce) {
+  .concert[data-phase="listening"] .record { animation: none; }
+}

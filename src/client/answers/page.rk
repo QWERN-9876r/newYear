@@ -6,42 +6,42 @@ import { createDeliverySound, DeliverySound } from './delivery-sound.rk'
 import { AddressEnvelope } from './address-envelope.rk'
 
 comp LetterForm(letter GuestLetter, sound DeliverySound) {
-  ref form
-  return <form id="guest-form" class="intake-form" ref={form} onSubmit={event.preventDefault(); sound.unlock(); letter.send(new FormData(form))}>
-    <label class="intake-sender">От кого<input name="name" autocomplete="name" maxlength={32} placeholder="Твоё имя" required onInput={letter.sign((event.currentTarget as HTMLInputElement).value)} /></label>
-    <LetterSection id="fact-heading" title="Кто из наших?" description="Напиши забавный факт или короткую историю о себе. Подойдёт случай из уходящего года, новогодний конфуз или что-то из детства. Лучше выбрать то, что мало кто за столом знает. Ведущий прочитает историю без имени.">
-      <label>Твоя история<textarea name="fact" maxlength={480} rows={4} placeholder="Пары предложений хватит" required /></label>
-    </LetterSection>
-    <LetterSection id="photo-heading" title="Что было дальше?" description="Выбери семейное или личное фото, после которого произошло что-то смешное или неожиданное. Кадр покажем на ТВ, а гости попробуют угадать продолжение.">
-      <PhotoField />
-      <label>Кто на фото?<input name="people" maxlength={160} required /></label>
-      <label>Что происходило в этот момент?<textarea name="scene" maxlength={480} rows={2} required /></label>
-      <label>Чем всё закончилось?<textarea name="ending" maxlength={800} rows={3} required /></label>
-    </LetterSection>
-    <LetterSection id="song-heading" title="Песня с первых нот" description="Предложи песню, которую легко угадаешь с первых нот. Здорово, если её узнают и другие гости.">
-      <label>Название песни<input name="song" maxlength={120} required /></label>
-      <label>Исполнитель (если помнишь)<input name="artist" maxlength={120} /></label>
-    </LetterSection>
-    <footer class="intake-send">
-      <p class="intake-privacy">Ответы увидит ведущий.</p>
-      <LetterStatus text={letter.message} />
-      <button class="primary" type="submit" disabled={!letter.canSend}>Отправить письмо</button>
-    </footer>
-  </form>
+    ref form
+    return <form id="guest-form" class="intake-form" ref={form} onSubmit={event.preventDefault(); sound.unlock(); letter.send(new FormData(form))}>
+        <label class="intake-sender">От кого<input name="name" autocomplete="name" maxlength={32} placeholder="Твоё имя" required onInput={letter.sign((event.currentTarget as HTMLInputElement).value)} /></label>
+        <LetterSection id="fact-heading" title="Кто из наших?" description="Напиши забавный факт или короткую историю о себе. Подойдёт случай из уходящего года, новогодний конфуз или что-то из детства. Лучше выбрать то, что мало кто за столом знает. Ведущий прочитает историю без имени.">
+            <label>Твоя история<textarea name="fact" maxlength={480} rows={4} placeholder="Пары предложений хватит" required /></label>
+        </LetterSection>
+        <LetterSection id="photo-heading" title="Что было дальше?" description="Выбери семейное или личное фото, после которого произошло что-то смешное или неожиданное. Кадр покажем на ТВ, а гости попробуют угадать продолжение.">
+            <PhotoField />
+            <label>Кто на фото?<input name="people" maxlength={160} required /></label>
+            <label>Что происходило в этот момент?<textarea name="scene" maxlength={480} rows={2} required /></label>
+            <label>Чем всё закончилось?<textarea name="ending" maxlength={800} rows={3} required /></label>
+        </LetterSection>
+        <LetterSection id="song-heading" title="Песня с первых нот" description="Предложи песню, которую легко угадаешь с первых нот. Здорово, если её узнают и другие гости.">
+            <label>Название песни<input name="song" maxlength={120} required /></label>
+            <label>Исполнитель (если помнишь)<input name="artist" maxlength={120} /></label>
+        </LetterSection>
+        <footer class="intake-send">
+            <p class="intake-privacy">Ответы увидит ведущий.</p>
+            <LetterStatus text={letter.message} />
+            <button class="primary" type="submit" disabled={!letter.canSend}>Отправить письмо</button>
+        </footer>
+    </form>
 }
 
 comp AnswersPage(invite string) {
-  const letter = GuestLetter(invite)
-  const sound = createDeliverySound()
-  return <LetterPage title="Письмо к празднику" description="Поделись историей, снимком и песней для нашего новогоднего вечера." decoration={<AddressEnvelope letter={letter} />}>
-    {if letter.stage == 'delivering' {
-      <EnvelopeDelivery finish={letter.finish} sound={sound} />
-    } else if letter.stage == 'sent' {
-      <LetterReceipt />
-    } else {
-      <LetterForm letter={letter} sound={sound} />
-    }}
-  </LetterPage>
+    const letter = GuestLetter(invite)
+    const sound = createDeliverySound()
+    return <LetterPage title="Письмо к празднику" description="Поделись историей, снимком и песней для нашего новогоднего вечера." decoration={<AddressEnvelope letter={letter} />}>
+        {if letter.stage == 'delivering' {
+                <EnvelopeDelivery finish={letter.finish} sound={sound} />
+            } else if letter.stage == 'sent' {
+                <LetterReceipt />
+            } else {
+                <LetterForm letter={letter} sound={sound} />
+            }}
+    </LetterPage>
 }
 
 const invite = new URLSearchParams(location.hash.slice(1)).get('invite') ?? ''

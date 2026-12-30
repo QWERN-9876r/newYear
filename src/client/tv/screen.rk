@@ -1,0 +1,169 @@
+import { GAME_NAMES, ROOM_LIMIT, RoomSnapshot, roundLabel } from '../../room-protocol.rk'
+import { DesktopRoom, PARTY_NAME, RoomQr, RoundClock, TeamScores } from '../views.rk'
+import { GlassLayer } from 'liquid-glass-rook/index.rk'
+import { monitorGlass } from '../monitor-glass.js'
+import './styles.css'
+import { FinalScores, GameScores } from '../results.rk'
+
+comp TvGlass(room DesktopRoom, accent bool = false) {
+    return <>{if room.glass {
+        <GlassLayer material={accent ? 'tinted' : 'clear'} tint={0.32} blur={4} swell={false} pull={false} live={true} />
+    }}</>
+}
+
+comp SceneHeader(room DesktopRoom, frame RoomSnapshot) {
+    return <header class="tv-top">
+        <strong>{GAME_NAMES[frame.game]}</strong>
+        <span class="tv-glass tv-badge" data-glass-host>
+            <TvGlass room={room} />
+            {roundLabel(frame.game, frame.round, frame.count, frame.tiebreak)}
+        </span>
+    </header>
+}
+
+comp TvClock(room DesktopRoom, frame RoomSnapshot) {
+    return <>{if frame.phase == 'open' || frame.phase == 'listening' {
+        <div class="tv-glass tv-clock" data-glass-host>
+            <TvGlass room={room} accent={true} />
+            <RoundClock room={room} frame={frame} />
+        </div>
+    }}</>
+}
+
+comp AnswerFooter(room DesktopRoom, frame RoomSnapshot) {
+    return <footer class="tv-foot">
+        <span>{
+                frame.reveal != null ? `Угадали ${frame.reveal.correctCount} из ${frame.reveal.total}`
+                : frame.phase == 'closed' ? 'Ответы закрыты' : 'Ответьте с телефона'
+            }</span>
+        <TvClock room={room} frame={frame} />
+    </footer>
+}
+
+comp FactScene(room DesktopRoom, frame RoomSnapshot) {
+    return <article class="tv-scene fact-scene">
+        <SceneHeader room={room} frame={frame} />
+        <div class="winter-sky" aria-hidden="true"><div class="moon"></div></div>
+        <div class="postcard tv-glass" data-glass-host data-long={String(frame.prompt.length > 95)}>
+            <TvGlass room={room} />
+            {if frame.reveal != null {
+                    <h2>{frame.reveal.heading}</h2>
+                }}
+            <blockquote>«{frame.prompt}».</blockquote>
+        </div>
+        <AnswerFooter room={room} frame={frame} />
+        <div class="snowbank" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+    </article>
+}
+
+comp MusicScene(room DesktopRoom, frame RoomSnapshot) {
+    derived title = frame.reveal?.heading ?? (
+        frame.phase == 'listening' ? 'Слушаем'
+        : frame.phase == 'closed' ? 'Проверяем ответы' : 'Угадайте песню'
+    )
+    derived detail = frame.reveal?.detail ?? (
+        frame.tiebreak ? 'Мелодию напевает ведущий' : 'Название и исполнитель'
+    )
+
+    return <article class="tv-scene concert" data-phase={frame.phase}>
+        <SceneHeader room={room} frame={frame} />
+        <div class="concert-stage">
+            <div class="record" aria-hidden="true"></div>
+            <div>
+                <h1>{title}</h1>
+                <p>{detail}</p>
+            </div>
+        </div>
+        <footer class="tv-foot">
+            <TeamScores room={room} frame={frame} />
+            <TvClock room={room} frame={frame} />
+        </footer>
+    </article>
+}
+
+comp PhotoScene(room DesktopRoom, frame RoomSnapshot, api string) {
+    derived image = frame.media == '' ? './album.jpg' : `${api}/api/media/${encodeURIComponent(frame.media)}`
+
+    return <article class="tv-scene album">
+        <SceneHeader room={room} frame={frame} />
+        <figure class="tv-glass" data-glass-host data-long={String(frame.prompt.length > 80 || frame.reveal != null)}>
+            <TvGlass room={room} />
+            <img src={image} alt="Фото для семейной истории" />
+            <figcaption>
+                {if frame.reveal != null {
+                        <h2>{frame.reveal.heading}</h2>
+                        <p>{frame.reveal.detail}</p>
+                    } else {
+                        <h2>{frame.prompt}</h2>
+                    }}
+            </figcaption>
+        </figure>
+        <AnswerFooter room={room} frame={frame} />
+    </article>
+}
+
+comp TvRoom(room DesktopRoom, frame RoomSnapshot, api string) {
+    return <>
+        {if frame.phase == 'lobby' {
+                <article class="tv-scene tv-lobby">
+                    <div class="tv-glass tv-invite" data-glass-host>
+                        <TvGlass room={room} />
+                        <h1>{PARTY_NAME}</h1>
+                        {if room.joinLink != '' {
+                                <RoomQr link={room.joinLink} description="QR-код для входа в комнату" />
+                                <p>Наведите камеру телефона</p>
+                            }}
+                        <p>{frame.players.length} из {ROOM_LIMIT} в комнате</p>
+                    </div>
+                </article>
+            } else if frame.phase == 'finished' {
+                <article class="tv-scene final-scene score-tv score-tv-final">
+                    <header class="score-title tv-glass" data-glass-host>
+                        <TvGlass room={room} />
+                        <p class="score-kicker">Итоги вечера</p>
+                        <h1>С Новым годом!</h1>
+                    </header>
+                    <FinalScores frame={frame} />
+                </article>
+            } else if frame.phase == 'gameOver' {
+                <article class="tv-scene final-scene score-tv">
+                    <header class="score-title tv-glass" data-glass-host>
+                        <TvGlass room={room} />
+                        <p class="score-kicker">Итоги игры</p>
+                        <h1>{GAME_NAMES[frame.game]}</h1>
+                    </header>
+                    <GameScores frame={frame} game={frame.game} />
+                </article>
+            } else if frame.game == 0 {
+                <FactScene room={room} frame={frame} />
+            } else if frame.game == 1 {
+                <MusicScene room={room} frame={frame} />
+            } else {
+                <PhotoScene room={room} frame={frame} api={api} />
+            }}
+    </>
+}
+
+export comp TvScreen(room DesktopRoom, api string) {
+    ref screen
+    mount {
+        const stop = room.glass ? monitorGlass(screen, () => {
+            room.disableGlass()
+        }) : null
+        defer {
+            stop?.()
+        }
+    }
+
+    return <div class="tv-screen" ref={screen}>
+        {if room.frame != null {
+                <TvRoom room={room} frame={room.frame as RoomSnapshot} api={api} />
+            } else {
+                <div class="welcome tv-glass" data-glass-host>
+                    <TvGlass room={room} />
+                    <h1>Экран для телевизора</h1>
+                    <p>Откройте его по кнопке «Экран для ТВ» на пульте ведущего.</p>
+                </div>
+            }}
+    </div>
+}

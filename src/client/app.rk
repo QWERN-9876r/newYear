@@ -1,542 +1,518 @@
-import { createPartyAudio, readClips, writeClips } from './audio.js'
-import { mountDistantSleigh } from './distant-sleigh.rk'
-import { snowReady } from './snow-loader.js'
-import { editorView, esc, games, home, hostView, tvView } from './views.rk'
-import { PlayerUi } from './player/state.rk'
-import { PlayerScreen } from './player/screen.rk'
+import { GAME_NAMES, GameSettings, GameTransition, PlayerFrame, RoomCommand, RoomSnapshot } from '../room-protocol.rk'
+import { createPartyAudio } from './audio.js'
+import { createToaster, GlassToaster } from 'liquid-glass-rook/index.rk'
+import { HostMedia } from './host/media.rk'
+import { HostActions, HostScreen, TeamGrade } from './host/screen.rk'
+import { SettingsEditor } from './host/settings.rk'
+import { TestPlayersForm } from './host/test-players.rk'
+import { PlayerActions, PlayerScreen, PlayerUi } from './player'
+import { RoomSession } from './room-session.rk'
+import { AwardRow, ScoreFeedback, ScoreOverlay } from './score-overlay.rk'
+import { SnowScene, SnowSceneState } from './snow-scene.rk'
+import { TvScreen } from './tv/screen.rk'
+import { DesktopRoom } from './views.rk'
 
-const query = new URLSearchParams(location.search)
-const invite = query.get('invite') ?? ''
-const role = query.get('view') == 'tv' ? 'tv' : invite != '' ? 'player' : 'host'
-const index = new URL('./', location.href)
-const view = document.getElementById('view') as HTMLElement
-const status = document.getElementById('status') as HTMLElement
-const dialog = document.getElementById('settings') as HTMLDialogElement
-const testDialog = document.getElementById('test-players') as HTMLDialogElement
-const curtain = document.getElementById('transition') as HTMLElement
-const award = document.getElementById('award') as HTMLElement
-const reduced = matchMedia('(prefers-reduced-motion: reduce)')
-const audio = createPartyAudio()
-const phone = PlayerUi()
-const trackFiles Map<number, File> = new Map()
-const photoFiles Map<number, File> = new Map()
+const POLL_INTERVAL_MS = 750
+const CLOCK_INTERVAL_MS = 150
+const HAPTIC_DURATION_MS = 500
 
-let room = query.get('room') ?? (role == 'host' ? localStorage.getItem('party-last-room') ?? '' : '')
-const configuredApi = process.env.PARTY_API ?? ''
-const local = location.hostname != '' && !location.hostname.endsWith('.github.io') ? location.origin : ''
-const usePreviousApi = role == 'host' && (configuredApi == '' || localStorage.getItem('party-last-default-api') == configuredApi)
-const savedApi = usePreviousApi ? localStorage.getItem('party-last-api') : null
-let api = query.get('api') ?? savedApi ?? (configuredApi == '' ? local : configuredApi)
-let token = ''
-let state any = null
-let draft any = null
-let gpu any = null
-let ambient any = null
-let flakes any = null
-let screenKey = ''
-let skew = 0
-let seenTransition = 0
-let transitionAt = 0
-let awardTimer = 0
-let pendingAward = false
-let messageTimer = 0
-let busy = false
-let polling = false
-let loadedAudio = ''
-
-func normalize(url string) string {
-  const parsed = new URL(url)
-  if parsed.username != '' || parsed.password != '' || !['https:', 'http:'].includes(parsed.protocol) ||
-      (location.protocol == 'https:' && parsed.protocol != 'https:') {
-    throw new Error('Для опубликованного сайта укажите HTTPS-адрес сервера игры.')
-  }
-  return parsed.origin
-}
-
-func key() string { return `party:${api}:${room}:${role}` }
-
-try {
-  if api != '' { api = normalize(api) }
-  if room != '' && api != '' {
-    const screenToken = new URLSearchParams(location.hash.slice(1)).get('token') ?? ''
-    token = role == 'tv' && screenToken != '' ? screenToken : localStorage.getItem(key()) ?? ''
-    if role == 'tv' && screenToken != '' {
-      localStorage.setItem(key(), token)
-      history.replaceState(null, '', location.pathname + location.search)
-    }
-  }
-} catch { api = '' }
-document.documentElement.dataset.role = role
-if role == 'tv' { mountDistantSleigh(reduced) }
-if role == 'player' {
-  if token != '' { phone.setPending('restore') }
-  view.replaceChildren(<PlayerScreen phone={phone} />)
-}
-
-func message(text string, timeoutMs number) {
-  const inline = document.querySelector<HTMLElement>('dialog[open] [data-dialog-status]')
-  if inline != null {
-    inline.textContent = text
-    inline.hidden = text == ''
-    return
-  }
-  clearTimeout(messageTimer)
-  status.textContent = text
-  status.hidden = text == ''
-  if text != '' && timeoutMs > 0 {
-    messageTimer = window.setTimeout(() => { status.hidden = true }, timeoutMs)
-  }
-}
-
-func links(viewName string, inviteToken string, screenToken string) string {
-  const useLan = viewName != 'tv' && api == index.origin && ['localhost', '127.0.0.1', '[::1]'].includes(index.hostname) && Boolean(state?.lan)
-  const url = useLan ? new URL(state.lan) : new URL(index)
-  url.searchParams.set('room', room)
-  if !useLan && api != url.origin { url.searchParams.set('api', api) }
-  if viewName == 'tv' {
-    url.searchParams.set('view', 'tv')
-    url.hash = `token=${encodeURIComponent(screenToken)}`
-  } else {
-    url.searchParams.set('invite', inviteToken)
-  }
-  return url.href
-}
-
-async func request(path string, options RequestInit) any {
-  if api == '' { throw new Error('Укажите HTTPS-адрес сервера игры.') }
-  const headers = new Headers(options.headers)
-  if token != '' { headers.set('authorization', `Bearer ${token}`) }
-  const response = await fetch(`${api}/api${path}`, { ...options, headers, signal: AbortSignal.timeout(10000) })
-  if !(response.headers.get('content-type') ?? '').includes('application/json') {
-    throw new Error('По этому адресу нет сервера новогодней игры.')
-  }
-  const body any = await response.json()
-  if !response.ok {
-    throw Object.assign(new Error(body?.error ?? 'Сервер не принял запрос.'), { cause: response.status })
-  }
-  return body
-}
-
-async func post(path string, payload any) any {
-  return await request(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) })
-}
-
-func remember(replies any) {
-  room = replies.room
-  token = replies.token
-  localStorage.setItem(key(), token)
-  if role == 'host' {
-    localStorage.setItem('party-last-room', room)
-    localStorage.setItem('party-last-api', api)
-    localStorage.setItem('party-last-default-api', configuredApi)
-  }
-}
-
-async func restoreAudio() {
-  if role != 'host' || token == '' || loadedAudio == key() { return }
-  const sessionKey = key()
-  loadedAudio = sessionKey
-  try {
-    const saved = await readClips(sessionKey)
-    if key() == sessionKey {
-      saved.forEach((entry any) => {
-        if !trackFiles.has(entry[0]) { trackFiles.set(entry[0], entry[1]) }
-      })
-    }
-  } catch { return }
-}
-
-func now() number { return Date.now() + skew }
-
-func timer() {
-  if state == null || state.deadline == 0 { return }
-  if role == 'player' {
-    phone.updateClock(state.deadline - now())
-    return
-  }
-  const element = view.querySelector('[data-clock]')
-  if element == null { return }
-  const left = Math.max(0, Math.ceil((state.deadline - now()) / 1000))
-  element.textContent = `00:${String(left).padStart(2, '0')}`
-}
-
-func mountSnow() {
-  if gpu == null { return }
-  if role == 'tv' && ambient == null {
-    ambient = gpu.createWinterSnow(document.querySelector('#ambient'))
-  }
-  if ambient != null {
-    if reduced.matches { ambient.stop() } else { ambient.start() }
-  }
-  if flakes == null && curtain.hidden == false {
-    flakes = gpu.createWinterSnow(curtain.querySelector('canvas'), { storm: true })
-  }
-  if flakes != null {
-    if curtain.hidden == false && !reduced.matches {
-      flakes.start(performance.now() + transitionAt - now())
-    } else { flakes.stop() }
-  }
-}
-
-snowReady.then(module => {
-  gpu = module
-  mountSnow()
-})
-reduced.addEventListener('change', mountSnow)
-
-func render(force bool) {
-  if testDialog.open && state?.phase != 'lobby' { testDialog.close() }
-  if role == 'player' {
-    if !force && transitionAt != 0 && now() < transitionAt + 960 && phone.frame != null { return }
-    phone.update(state)
-    timer()
-    return
-  }
-  if state == null {
-    view.innerHTML = home(api, role == 'tv')
-    return
-  }
-  if !force && transitionAt != 0 && now() < transitionAt + 960 && screenKey != '' { return }
-  const signature = `${state.version}`
-  if !force && signature == screenKey { return }
-  screenKey = signature
-  const joinLink = state.connect != null ? links('player', state.connect.invite, '') : ''
-  if role == 'tv' {
-    view.innerHTML = tvView(state, joinLink, api)
-  } else {
-    const tvLink = state.connect != null ? links('tv', '', state.connect.screenToken) : ''
-    view.innerHTML = hostView(state, joinLink, tvLink, audio.enabled(), transitionAt != 0)
-  }
-  timer()
-}
-
-func hideAward() {
-  clearTimeout(awardTimer)
-  award.hidden = true
-}
-
-func showAward(label string, rows any[]) {
-  hideAward()
-  const html = rows.map(item => `<div><strong>+${esc(item.points)}</strong><span>${item.points == 1 ? 'балл' : 'балла'}</span>${item.team ? `<small>${esc(item.team)}</small>` : ''}</div>`).join('')
-  const content = award.querySelector('.award-body') as HTMLElement
-  const columns = Math.min(rows.length, 5)
-  content.innerHTML = `<p>${esc(label)}</p><section class="${columns > 1 ? 'group' : ''}" style="--award-columns:${columns}">${html}</section>`
-  award.hidden = false
-  awardTimer = window.setTimeout(() => { award.hidden = true }, 2200)
-}
-
-func vibrate() bool {
-  try { return navigator.vibrate?.(500) == true } catch { return false }
-}
-
-func revealEffects() {
-  if role == 'player' {
-    const points = Number(state.reveal.own)
-    if points > 0 {
-      showAward(state.game == 1 ? 'Баллы вашей команды' : 'Верно!', [{ points }])
-      vibrate()
-      audio.play('score', points)
-    }
-    return
-  }
-  if role != 'tv' { return }
-  const winning any[] = []
-  if state.game == 1 {
-    const active number[] = state.activeTeams
-    for team in active {
-      const points = Number(state.reveal.points[team] ?? 0)
-      if points > 0 { winning.push({ points, team: state.teamNames[team] }) }
-    }
-  } else if state.reveal.correctCount > 0 { winning.push({ points: 1 }) }
-  if winning.length > 0 { showAward(state.game == 1 ? 'Баллы за раунд' : 'За верный ответ', winning) }
-}
-
-func transitionTo(change any) {
-  seenTransition = change.id
-  transitionAt = change.start
-  view.inert = true
-  const heading = curtain.querySelector('strong') as HTMLElement
-  heading.textContent = games[change.to]
-  setTimeout(() => {
-    if seenTransition != change.id || now() >= change.end { return }
-    hideAward()
-    curtain.style.setProperty('--shift', `${Math.min(0, change.start - now())}ms`)
-    curtain.hidden = false
-    mountSnow()
-    if role == 'host' && now() - change.start < 550 { audio.play('storm') }
-  }, Math.max(0, change.start - now()))
-  setTimeout(() => { if seenTransition == change.id { render(true) } }, Math.max(0, change.change - now()) + 15)
-  setTimeout(() => {
-    if seenTransition != change.id { return }
-    curtain.hidden = true
-    flakes?.stop()
-    transitionAt = 0
-    view.inert = false
-    render(true)
-  }, Math.max(0, change.end - now()) + 15)
-}
-
-func apply(next any) {
-  if state != null && next.version < state.version { return }
-  const previous = state
-  skew = next.now - Date.now()
-  state = next
-  if previous?.roundId != state.roundId {
-    if role == 'player' { message('', 0) }
-    hideAward()
-  }
-  if state.transition != null && state.transition.id != seenTransition && now() < state.transition.end {
-    transitionTo(state.transition)
-  }
-  if role == 'host' && previous != null && state.phase == 'closed' && previous.phase != 'closed' {
-    audio.stopClip()
-    audio.play('close')
-  }
-  render(false)
-  if state.phase != 'revealed' {
-    pendingAward = false
-  } else if previous != null && (previous.roundId != state.roundId || previous.phase != 'revealed') {
-    pendingAward = true
-  }
-  if pendingAward && !document.hidden {
-    pendingAward = false
-    revealEffects()
-  }
-}
-
-async func refresh() {
-  if polling || token == '' { return }
-  polling = true
-  try {
-    apply(await request(`/rooms/${room}/state`, {}))
-  } catch failure {
-    message(failure instanceof Error ? failure.message : 'Связь прервалась. Переподключаемся…', 4000)
-    if failure instanceof Error && (failure.cause == 403 || failure.cause == 404) {
-      localStorage.removeItem(key())
-      token = ''
-      state = null
-      screenKey = ''
-    }
-    if state == null { render(true) }
-  } finally { polling = false }
-}
-
-async func send(action any) {
-  apply(await post(`/rooms/${room}/action`, action))
-}
-
-func collectEditor() {
-  const form = dialog.querySelector('form')
-  if form == null { return }
-  const fields = new FormData(form)
-  draft.tracks.forEach((track, i) => {
-    track.title = String(fields.get(`track-title-${i}`) ?? '')
-    track.artist = String(fields.get(`track-artist-${i}`) ?? '')
-  })
-  draft.photos.forEach((photo, i) => {
-    photo.question = String(fields.get(`photo-question-${i}`) ?? '')
-    photo.story = String(fields.get(`photo-story-${i}`) ?? '')
-    photo.answer = Number(fields.get(`photo-answer-${i}`))
-    photo.options = [0, 1, 2].map(j => String(fields.get(`photo-option-${i}-${j}`) ?? ''))
-  })
-}
-
-func paintEditor(section string) {
-  dialog.innerHTML = editorView(draft, trackFiles, photoFiles)
-  if section == 'photo' {
-    const groups = dialog.querySelectorAll('details')
-    groups[0].removeAttribute('open')
-    groups[1].setAttribute('open', '')
-  }
-}
-
-async func submit(form HTMLFormElement) {
-  const fields = new FormData(form)
-  switch form.dataset.form {
-  case 'create':
-    api = normalize(String(fields.get('api') ?? ''))
-    token = ''
-    remember(await post('/rooms', { key: String(fields.get('key') ?? '') }))
-    await restoreAudio()
-    await refresh()
-  case 'join':
-    remember(await post(`/rooms/${room}/join`, { invite, name: String(fields.get('name') ?? '') }))
-    await refresh()
-  case 'add-test-player':
-    await send({ action: 'add-test-player', name: String(fields.get('name') ?? ''), fact: String(fields.get('fact') ?? '') })
-    form.reset()
-    if testDialog.open {
-      message('Тестовый игрок добавлен.', 0)
-      form.querySelector<HTMLInputElement>('[name="name"]')?.focus()
-    }
-  case 'fact': await send({ action: 'fact', fact: String(fields.get('fact') ?? '') })
-  case 'team-name':
-    await send({ action: 'team-name', team: Number(form.dataset.team), name: String(fields.get('name') ?? '') })
-    message('Название команды сохранено.', 3500)
-  case 'music': await send({ action: 'answer', roundId: state.roundId, title: String(fields.get('title') ?? ''), artist: String(fields.get('artist') ?? '') })
-  case 'settings':
-    collectEditor()
-    message('Сохраняем настройки…', 0)
-    for let i = 0; i < draft.photos.length; i++ {
-      const file = photoFiles.get(i)
-      if file != null {
-        const upload = await request(`/rooms/${room}/media`, { method: 'POST', headers: { 'content-type': file.type }, body: file })
-        draft.photos[i].media = upload.id
-        photoFiles.delete(i)
-      }
-    }
-    await send({ action: 'settings', tracks: draft.tracks, photos: draft.photos })
-    dialog.close()
+func buzz() bool {
     try {
-      await writeClips(key(), trackFiles)
-      message('Настройки сохранены.', 3500)
-    } catch { message('Настройки сохранены. Отрывки доступны в открытой вкладке.', 6000) }
-  }
-}
-
-async func hostAdvance() {
-  const current = state
-  const clip = current.game == 1 && current.phase == 'ready' && current.tiebreak != true
-  if clip { audio.clip(trackFiles.get(current.round), current.round) }
-  try {
-    if current.game == 1 && current.phase == 'closed' {
-      const grades = Array.from(view.querySelectorAll<HTMLElement>('[data-team-grade]')).filter(box => !box.hasAttribute('disabled')).map(box => ({
-        action: 'grade', roundId: current.roundId, team: Number(box.dataset.teamGrade),
-        title: Boolean(box.querySelector<HTMLInputElement>('[data-grade="title"]')?.checked),
-        artist: Boolean(box.querySelector<HTMLInputElement>('[data-grade="artist"]')?.checked),
-      }))
-      for grade in grades { await send(grade) }
+        return navigator.vibrate?.(HAPTIC_DURATION_MS) == true
+    } catch {
+        return false
     }
-    await send({ action: 'advance', phase: current.phase, roundId: current.roundId })
-  } catch failure {
-    if clip { audio.stopClip() }
-    throw failure
-  }
 }
 
-async func click(button HTMLElement) {
-  const chosen = button.dataset.choice
-  if chosen != null {
-    phone.select(chosen)
-    return
-  }
-  const captain = button.dataset.captain
-  if captain != null { await send({ action: 'captain', playerId: captain }); return }
-  switch button.dataset.click {
-  case 'answer':
-    if phone.choice != '' { await send({ action: 'answer', roundId: state.roundId, option: phone.choice }) }
-  case 'advance': await hostAdvance()
-  case 'tiebreak': await send({ action: 'tiebreak' })
-  case 'add-team': await send({ action: 'add-team' })
-  case 'vibration-test':
-    const accepted = vibrate()
-    const result = navigator.vibrate == null ? 'В этом браузере веб-вибрация недоступна.'
-      : accepted ? 'Запрошен импульс на полсекунды.' : 'Браузер отклонил запрос на вибрацию.'
-    const hint = accepted && navigator.userAgent.includes('Android')
-      ? ' Если импульса нет, проверьте интенсивность отклика на касание и режим энергосбережения.' : ''
-    message(result + hint, 8000)
-  case 'effects': audio.toggle(); render(true)
-  case 'sound-test': audio.test()
-  case 'new-room':
-    localStorage.removeItem('party-last-room')
-    room = ''
-    token = ''
-    state = null
-    screenKey = ''
-    seenTransition = 0
-    trackFiles.clear()
-    render(true)
-  case 'copy':
-    const link = links('player', state.connect.invite, '')
-    if navigator.clipboard != null {
-      await navigator.clipboard.writeText(link)
-      message('Ссылка скопирована.', 3500)
-    } else { window.prompt('Скопируйте ссылку', link) }
-  case 'settings':
-    draft = structuredClone(state.settings)
-    paintEditor('track')
-    dialog.showModal()
-  case 'test-players':
-    testDialog.showModal()
-    message('', 0)
-    testDialog.querySelector<HTMLInputElement>('[name="name"]')?.focus()
-  case 'close-test-players': testDialog.close()
-  case 'remove-test-player': await send({ action: 'remove-test-player', playerId: (button as HTMLButtonElement).value })
-  case 'close-settings': dialog.close()
-  case 'add-track': collectEditor(); draft.tracks.push({ title: '', artist: '' }); paintEditor('track')
-  case 'remove-track': collectEditor(); trackFiles.delete(draft.tracks.length - 1); draft.tracks.pop(); paintEditor('track')
-  case 'add-photo': collectEditor(); draft.photos.push({ media: '', question: '', story: '', answer: 0, options: ['', '', ''] }); paintEditor('photo')
-  case 'remove-photo': collectEditor(); photoFiles.delete(draft.photos.length - 1); draft.photos.pop(); paintEditor('photo')
-  }
-}
+comp PartyApp(configuredApi string) {
+    const session = RoomSession(configuredApi)
+    const role = session.role
+    const desktop = DesktopRoom()
+    const phone = PlayerUi()
+    const notifications = createToaster()
+    const media = HostMedia()
+    const audio = createPartyAudio()
+    const feedback = ScoreFeedback()
+    const snow = SnowSceneState()
+    ref view
+    ref status
+    ref settings
+    ref testPlayers
 
-async func run(task func() Promise<void>, action string = '') {
-  if busy { return }
-  busy = true
-  if role == 'player' && action != '' {
-    message('', 0)
-    phone.setPending(action)
-  }
-  try {
-    await task()
-  } catch failure {
-    message(failure instanceof Error ? failure.message : 'Попробуйте ещё раз.', 6000)
-    await refresh()
-  } finally {
-    busy = false
-    if role == 'player' { phone.setPending('') }
-  }
-}
+    let screenVersion = -1
+    let skew = 0
+    let lastTransition = 0
+    let transitionRevealAt = 0
+    let transitionTimers number[] = []
+    let pendingAward = false
+    let messageTimer = 0
+    let busy = false
+    let polling = false
 
-document.addEventListener('click', event => {
-  if role == 'tv' {
-    if document.fullscreenEnabled && document.fullscreenElement == null {
-      document.documentElement.requestFullscreen().catch(() => {
-        message('Не удалось открыть полноэкранный режим.', 5000)
-      })
+    func message(text string, timeoutMs number, success bool = false) {
+        const inline = document.querySelector<HTMLElement>('dialog[open] [data-dialog-status]')
+        if inline != null {
+            inline.textContent = text
+            inline.hidden = text == ''
+            return
+        }
+        if role == 'player' {
+            if text != '' && notifications.entries.some(entry => !entry.leaving && entry.title == text) {
+                return
+            }
+            notifications.clear()
+            if text != '' {
+                notifications.add(text, '', success ? 'success' : 'error', timeoutMs)
+            }
+            return
+        }
+        clearTimeout(messageTimer)
+        status.textContent = text
+        status.hidden = text == ''
+        if text != '' && timeoutMs > 0 {
+            messageTimer = window.setTimeout(() => {
+                    status.hidden = true
+                }, timeoutMs)
+        }
     }
-    return
-  }
-  audio.wake()
-  const target = event.target as Element
-  const button = target.closest<HTMLElement>('[data-click], [data-choice], [data-captain]')
-  if button != null { run(() => click(button), button.dataset.click == 'answer' ? 'answer' : '') }
-})
-document.addEventListener('submit', event => {
-  const form = event.target as HTMLFormElement
-  if form.dataset.form == null { return }
-  event.preventDefault()
-  audio.wake()
-  const pending = form.dataset.form == 'add-test-player' ? form.querySelector<HTMLButtonElement>('button[type="submit"]') : null
-  if pending != null { pending.disabled = true }
-  run(() => submit(form), form.dataset.form ?? '').finally(() => {
-    if pending != null { pending.disabled = false }
-  })
-})
-testDialog.addEventListener('close', () => {
-  view.querySelector<HTMLElement>('[data-click="test-players"]')?.focus()
-})
-document.addEventListener('change', event => {
-  const element = event.target as HTMLInputElement
-  if element.dataset.teamMember != null {
-    run(() => send({ action: 'team', playerId: element.dataset.teamMember, team: Number(element.value) }))
-    return
-  }
-  const track = element.dataset.trackFile
-  const photo = element.dataset.photoFile
-  if track == null && photo == null { return }
-  const files = track != null ? trackFiles : photoFiles
-  const slot = Number(track ?? photo)
-  const file = element.files?.[0]
-  if file == null { files.delete(slot) } else { files.set(slot, file) }
-  const hint = element.parentElement?.querySelector('small')
-  if hint != null { hint.textContent = file?.name ?? '' }
-})
 
-if token == '' { render(true) } else {
-  restoreAudio()
-  refresh().finally(() => { if phone.pending == 'restore' { phone.setPending('') } })
+    func now() number {
+        return Date.now() + skew
+    }
+
+    func updateClock() {
+        const frame = session.frame
+        if frame == null || frame.deadline == 0 {
+            return
+        }
+        const left = frame.deadline - now()
+        if role == 'player' {
+            phone.updateClock(left)
+        } else {
+            desktop.updateClock(left)
+        }
+    }
+
+    func render(force bool) {
+        const frame = session.frame
+        if testPlayers.open && frame?.phase != 'lobby' {
+            testPlayers.close()
+        }
+        if!force && transitionRevealAt != 0 && now() < transitionRevealAt && screenVersion >= 0 {
+            return
+        }
+        if!force && frame != null && frame.version == screenVersion {
+            return
+        }
+        screenVersion = frame?.version ?? -1
+        if role == 'player' {
+            const own = frame?.own
+            const playerFrame ?PlayerFrame = frame != null && own != null ? { ...frame, own } : null
+            phone.update(playerFrame)
+        } else {
+            desktop.show(frame, session.link('player'), session.link('tv'), transitionRevealAt != 0, audio.enabled())
+        }
+        updateClock()
+    }
+
+    func celebrate() {
+        const frame = session.frame
+        const reveal = frame?.reveal
+        if frame == null || reveal == null {
+            return
+        }
+        if role == 'player' {
+            if reveal.own > 0 {
+                const label = frame.game == 1 ? 'Баллы вашей команды' : 'Верно!'
+                feedback.show(label,[{ points: reveal.own, team: '' }])
+                buzz()
+                audio.play('score', reveal.own)
+            }
+        } else if role == 'tv' {
+            const rows AwardRow[] = []
+            if frame.game == 1 {
+                for team in frame.activeTeams {
+                    const points = reveal.points[String(team)] ?? 0
+                    if points > 0 {
+                        rows.push({ points, team: frame.teamNames[team] })
+                    }
+                }
+            } else if reveal.correctCount > 0 {
+                rows.push({ points: 1, team: '' })
+            }
+            if rows.length > 0 {
+                feedback.show(frame.game == 1 ? 'Баллы за раунд' : 'За верный ответ', rows)
+            }
+        }
+    }
+
+    func clearTransition() {
+        transitionTimers.forEach(timer => clearTimeout(timer))
+        transitionTimers = []
+        transitionRevealAt = 0
+        view.inert = false
+        snow.finish()
+    }
+
+    func showTransition(change GameTransition) {
+        clearTransition()
+        lastTransition = change.id
+        transitionRevealAt = change.change
+        view.inert = true
+        const title = GAME_NAMES[change.to]
+        transitionTimers = [
+            window.setTimeout(() => {
+                    if now() >= change.end {
+                        return
+                    }
+                    feedback.hide()
+                    snow.start(title, Math.min(0, change.start - now()))
+                    if role == 'host' && now() - change.start < 550 {
+                        audio.play('storm')
+                    }
+                }, Math.max(0, change.start - now())),
+            window.setTimeout(() => render(true), Math.max(0, change.change - now()) + 15),
+            window.setTimeout(() => {
+                    clearTransition()
+                    render(true)
+                }, Math.max(0, change.end - now()) + 15)
+        ]
+    }
+
+    func apply(next RoomSnapshot) {
+        const previous = session.frame
+        if previous != null && next.version < previous.version {
+            return
+        }
+        skew = next.now - Date.now()
+        session.update(next)
+        if previous?.roundId != next.roundId {
+            if role == 'player' {
+                message('', 0)
+            }
+            feedback.hide()
+        }
+        const transition = next.transition
+        if next.phase == 'gameOver' && previous?.phase != 'gameOver' {
+            clearTransition()
+            feedback.hide()
+            if role == 'host' && previous?.phase == 'listening' {
+                audio.stopClip()
+            }
+        }
+        if transition != null && transition.id != lastTransition && now() < transition.end {
+            showTransition(transition)
+        }
+        if role == 'host' && previous != null && next.phase == 'closed' && previous.phase != 'closed' {
+            audio.stopClip()
+            audio.play('close')
+        }
+        render(false)
+        if next.phase != 'revealed' {
+            pendingAward = false
+        } else if previous != null && (previous.roundId != next.roundId || previous.phase != 'revealed') {
+            pendingAward = true
+        }
+        if pendingAward && !document.hidden {
+            pendingAward = false
+            celebrate()
+        }
+    }
+
+    async func refresh() {
+        if polling || !session.connected() {
+            return
+        }
+        polling = true
+        try {
+            apply(await session.fetchState())
+        } catch failure {
+            const text = failure instanceof Error ? failure.message : 'Связь прервалась. Переподключаемся…'
+            message(text, 4000)
+            if failure instanceof Error && (failure.cause == 403 || failure.cause == 404) {
+                session.disconnect()
+                clearTransition()
+                lastTransition = 0
+            }
+            if session.frame == null {
+                render(true)
+            }
+        } finally {
+            polling = false
+        }
+    }
+
+    async func send(command RoomCommand) {
+        apply(await session.action(command))
+    }
+
+    async func run(task func() Promise<void>, action string = '') {
+        if busy {
+            return
+        }
+        busy = true
+        audio.wake()
+        if role == 'player' && action != '' {
+            message('', 0)
+            phone.setPending(action)
+        }
+        try {
+            await task()
+        } catch failure {
+            message(failure instanceof Error ? failure.message : 'Попробуйте ещё раз.', 6000)
+            await refresh()
+        } finally {
+            busy = false
+            if role == 'player' {
+                phone.setPending('')
+            }
+        }
+    }
+
+    async func createRoom(form HTMLFormElement) {
+        const fields = new FormData(form)
+        await session.create(String(fields.get('api') ?? ''), String(fields.get('key') ?? ''))
+        await media.restore(session.storageKey())
+        await refresh()
+    }
+
+    async func advance(grades TeamGrade[]) {
+        const current = session.frame
+        if current == null {
+            return
+        }
+        const listening = current.game == 1 && current.phase == 'ready' && !current.tiebreak
+        if listening {
+            audio.clip(media.get('track', current.round), current.round)
+        }
+        try {
+            for grade in grades {
+                await send({ action: 'grade', roundId: current.roundId, ...grade })
+            }
+            await send({ action: 'advance', phase: current.phase, roundId: current.roundId })
+        } catch failure {
+            if listening {
+                audio.stopClip()
+            }
+            throw failure
+        }
+    }
+
+    async func copyInvite() {
+        const link = session.link('player')
+        if navigator.clipboard != null {
+            await navigator.clipboard.writeText(link)
+            message('Ссылка скопирована.', 3500)
+        } else {
+            window.prompt('Скопируйте ссылку', link)
+        }
+    }
+
+    async func saveSettings(draft GameSettings) {
+        message('Сохраняем настройки…', 0)
+        for index, photo in draft.photos {
+            const file = media.get('photo', index)
+            if file != null {
+                const uploaded = await session.uploadPhoto(file)
+                photo.media = uploaded.id
+                media.set('photo', index, null)
+            }
+        }
+        await send({ action: 'settings', tracks: draft.tracks, photos: draft.photos })
+        settings.close()
+        try {
+            await media.persist(session.storageKey())
+            message('Настройки сохранены.', 3500)
+        } catch {
+            message('Настройки сохранены. Отрывки доступны в открытой вкладке.', 6000)
+        }
+    }
+
+    func showSettings() {
+        const draft = session.frame?.settings
+        if draft == null {
+            return
+        }
+        settings.replaceChildren(<SettingsEditor initial={draft} media={media}
+                save={draft => {
+                    run(() => saveSettings(draft))
+                }} close={() => settings.close()} />)
+        settings.showModal()
+    }
+
+    func showTestPlayers() {
+        testPlayers.showModal()
+        message('', 0)
+        testPlayers.querySelector<HTMLInputElement>('[name="name"]')?.focus()
+    }
+
+    async func addTestPlayer(form HTMLFormElement) {
+        const button = form.querySelector<HTMLButtonElement>('[type="submit"]')
+        if button != null {
+            button.disabled = true
+        }
+        try {
+            await run(async() => {
+                    const fields = new FormData(form)
+                    const name = String(fields.get('name') ?? '')
+                    const fact = String(fields.get('fact') ?? '')
+                    await send({ action: 'add-test-player', name, fact })
+                    form.reset()
+                    if testPlayers.open {
+                        message('Тестовый игрок добавлен.', 0)
+                        form.querySelector<HTMLInputElement>('[name="name"]')?.focus()
+                    }
+                })
+        } finally {
+            if button != null {
+                button.disabled = false
+            }
+        }
+    }
+
+    func newRoom() {
+        session.reset()
+        media.clear()
+        feedback.hide()
+        clearTransition()
+        lastTransition = 0
+        render(true)
+    }
+
+    func testVibration() {
+        const accepted = buzz()
+        const result = navigator.vibrate == null ? 'В этом браузере веб-вибрация недоступна.'
+        : accepted ? 'Запрошен импульс на полсекунды.' : 'Браузер отклонил запрос на вибрацию.'
+        const hint = accepted && navigator.userAgent.includes('Android')
+        ? ' Если импульса нет, проверьте интенсивность отклика на касание и режим энергосбережения.'
+        : ''
+        message(result + hint, 8000)
+    }
+
+    const hostActions HostActions = {
+        create: form => run(() => createRoom(form)),
+        advance: grades => run(() => advance(grades)),
+        skipGame: roundId => run(() => send({ action: 'skip-game', roundId })),
+        addTeam:() => run(() => send({ action: 'add-team' })),
+        assignTeam:(playerId, team) => run(() => send({ action: 'team', playerId, team })),
+        setCaptain: playerId => run(() => send({ action: 'captain', playerId })),
+        removeTestPlayer: playerId => run(() => send({ action: 'remove-test-player', playerId })),
+        copyInvite:() => run(copyInvite),
+        showSettings,
+        showTestPlayers,
+        toggleEffects:() => {
+            audio.wake()
+            audio.toggle()
+            render(true)
+        },
+        testSound:() => audio.test(),
+        tiebreak:() => run(() => send({ action: 'tiebreak' })),
+        newRoom
+    }
+
+    const playerActions PlayerActions = {
+        join: name => run(async() => {
+                await session.join(name)
+                await refresh()
+            }, 'join'),
+        saveFact:() => run(() => send({ action: 'fact', fact: phone.fact }), 'fact'),
+        renameTeam: team => run(async() => {
+                await send({ action: 'team-name', team, name: phone.teamName })
+                message('Название команды сохранено.', 3500, true)
+            }, 'team-name'),
+        answer:() => run(async() => {
+                const frame = session.frame
+                if frame != null && phone.choice != '' {
+                    await send({ action: 'answer', roundId: frame.roundId, option: phone.choice })
+                }
+            }, 'answer'),
+        submitSong:() => run(async() => {
+                const frame = session.frame
+                if frame != null {
+                    await send({ action: 'answer', roundId: frame.roundId, title: phone.song, artist: phone.artist })
+                }
+            }, 'music'),
+        testVibration
+    }
+
+    func openFullscreen() {
+        if document.fullscreenEnabled && document.fullscreenElement == null {
+            document.documentElement.requestFullscreen().catch(() => {
+                    message('Не удалось открыть полноэкранный режим.', 5000)
+                })
+        }
+    }
+
+    func refreshVisible() {
+        if!document.hidden {
+            refresh()
+        }
+    }
+
+    mount {
+        session.restore()
+        document.documentElement.dataset.role = role
+        if role == 'tv' {
+            document.addEventListener('click', openFullscreen)
+        } else {
+            document.addEventListener('click', audio.wake)
+        }
+        if session.connected() {
+            if role == 'player' {
+                phone.setPending('restore')
+            } else if role == 'host' {
+                media.restore(session.storageKey())
+            }
+            refresh().finally(() => {
+                    if phone.pending == 'restore' {
+                        phone.setPending('')
+                    }
+                })
+        } else {
+            render(true)
+        }
+        const poll = setInterval(refreshVisible, POLL_INTERVAL_MS)
+        const clock = setInterval(updateClock, CLOCK_INTERVAL_MS)
+        document.addEventListener('visibilitychange', refreshVisible)
+        defer {
+            clearInterval(poll)
+            clearInterval(clock)
+            clearTimeout(messageTimer)
+            clearTransition()
+            feedback.hide()
+            document.removeEventListener('click', openFullscreen)
+            document.removeEventListener('click', audio.wake)
+            document.removeEventListener('visibilitychange', refreshVisible)
+        }
+    }
+
+    return <>
+        <SnowScene role={role} scene={snow} />
+        <section id="view" ref={view}>
+            {if role == 'player' {
+                    <PlayerScreen phone={phone} actions={playerActions} />
+                } else if role == 'tv' {
+                    <TvScreen room={desktop} api={session.api} />
+                } else {
+                    <HostScreen room={desktop} api={session.api} actions={hostActions} />
+                }}
+        </section>
+        {if role == 'player' && phone.glass {
+                <GlassToaster toaster={notifications} align="center" maxVisible={1} label="Уведомления"
+                    closeLabel="Закрыть" clearLabel="Очистить" lessLabel="Свернуть" />
+            } else if role == 'player' {
+                for entry in notifications.entries with key entry.id {
+                        <p class="player-notice" role={entry.kind == 'error' ? 'alert' : 'status'} hidden={entry.leaving}>{entry.title}</p>
+                    }
+            }}
+        <p id="status" role="status" ref={status} hidden></p>
+        <ScoreOverlay feedback={feedback} />
+        <dialog id="settings" ref={settings} aria-labelledby="settings-title"></dialog>
+        <dialog id="test-players" ref={testPlayers} aria-labelledby="test-players-title"
+            onClose={view.querySelector<HTMLElement>('[data-click="test-players"]')?.focus()}>
+            <TestPlayersForm add={addTestPlayer} close={() => testPlayers.close()} />
+        </dialog>
+    </>
 }
-setInterval(() => { if !document.hidden { refresh() } }, 750)
-setInterval(timer, 150)
-document.addEventListener('visibilitychange', () => { if !document.hidden { refresh() } })
+
+document.getElementById('app')?.replaceChildren(<PartyApp configuredApi={process.env.PARTY_API ?? ''} />)

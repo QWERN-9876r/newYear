@@ -1,3 +1,12 @@
-export const listeningMs = 6000
+comptime func milliseconds(seconds number) number {
+    return seconds * 1000
+}
 
-export func answeringMs(game number) number { return game == 1 ? 25000 : 20000 }
+export const LISTENING_MS = milliseconds(6)
+export const listeningMs = LISTENING_MS
+const MUSIC_ANSWER_MS = milliseconds(25)
+const ANSWER_MS = milliseconds(20)
+
+export func answeringMs(game number) number {
+    return game == 1 ? MUSIC_ANSWER_MS : ANSWER_MS
+}

@@ -1,4 +1,4 @@
-import { envelopeTiming } from './delivery-timing.rk'
+import { ENVELOPE_TIMING } from './delivery-timing.rk'
 
 export const envelopeScene = `
 #ifdef GL_FRAGMENT_PRECISION_HIGH
@@ -11,8 +11,8 @@ uniform float uTime;
 uniform sampler2D uPostmark;
 
 const float PI = 3.14159265;
-const float SEAL = ${envelopeTiming.seal};
-const float LAUNCH = ${envelopeTiming.launch};
+const float SEAL = ${ENVELOPE_TIMING.seal};
+const float LAUNCH = ${ENVELOPE_TIMING.launch};
 const float CROUCH = LAUNCH - 0.38;
 const float FLIGHT_DURATION = 1.53;
 const vec3 GOLD = vec3(0.84, 0.56, 0.26);
@@ -101,7 +101,7 @@ vec3 stampLetter(vec3 color, vec2 p, float time) {
 }
 
 vec3 packLetter(vec3 color, vec2 p, float time) {
-  float packing = smoothstep(${envelopeTiming.paper}, 1.57, time);
+  float packing = smoothstep(${ENVELOPE_TIMING.paper}, 1.57, time);
   float fold = smoothstep(1.60, 2.19, time);
   float stamp = smoothstep(2.19, 2.39, time);
   float press = smoothstep(2.19, SEAL, time) * (1.0 - smoothstep(2.26, 2.44, time));

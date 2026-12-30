@@ -1,0 +1,121 @@
+import { GAME_NAMES, RoomSnapshot } from '../room-protocol.rk'
+
+interface Standing {
+    id string
+    name string
+    score number
+    rank number
+    yours bool
+}
+
+func standings(frame RoomSnapshot, game number) Standing[] {
+    const own = frame.own
+    const entries Standing[] = game == 1
+    ? frame.activeTeams.map(team =>({
+                id: String(team), name: frame.teamNames[team], score: frame.teams[team],
+                yours: own?.team == team, rank: 0
+            }))
+    : frame.players.map(member =>({
+                id: member.id, name: member.name, score: game == 0 ? member.facts : member.photos,
+                yours: own?.id == member.id, rank: 0
+            }))
+
+    entries.sort((a, b) => b.score - a.score)
+    for index, row in entries {
+        const previous = entries[index - 1]
+        row.rank = previous?.score == row.score ? previous.rank : index + 1
+    }
+    return entries
+}
+
+func quantityUnit(count number, one, few, many string) string {
+    if count % 100 >= 11 && count % 100 <= 14 {
+        return many
+    }
+    const last = count % 10
+    return last == 1 ? one : last >= 2 && last <= 4 ? few : many
+}
+
+func scoreUnit(score number) string {
+    return quantityUnit(score, 'балл', 'балла', 'баллов')
+}
+
+comp Winner(rows Standing[], game number, tiebreak bool) {
+    derived first = rows[0]
+    derived ties = rows.filter(row => row.rank == 1).length
+    derived score = first?.score ?? 0
+    derived leaders = game == 1 ? quantityUnit(ties, 'команда', 'команды', 'команд')
+    : quantityUnit(ties, 'участник', 'участника', 'участников')
+
+    return <aside class="score-winner">
+        <p class="score-kicker">{
+                tiebreak ? 'Ничья'
+                : score == 0 ? 'Без набранных баллов'
+                : ties > 1 ? 'Разделили первое место'
+                : 'Первое место'
+            }</p>
+        {if score > 0 && ties == 1 {
+                <p class="score-winner-name">{first?.name ?? ''}</p>
+            } else if ties > 1 && (score > 0 || tiebreak) {
+                <p class="score-winner-name">{ties} {leaders} с равным счётом</p>
+            }}
+        <p class="score-winner-total"><strong>{score}</strong> {scoreUnit(score)}</p>
+        {if tiebreak {
+                <p class="score-winner-note">Ведущий может запустить тай-брейк.</p>
+            }}
+    </aside>
+}
+
+comp Ranking(rows Standing[], game number) {
+    return <div class="score-ranking">
+        <div class="score-ranking-heading" aria-hidden="true">
+            <span>Место</span><span>{game == 1 ? 'Команда' : 'Игрок'}</span><span>Баллы</span>
+        </div>
+        <ol class="score-ranking-list" role="list" aria-label="Рейтинг по баллам">
+            {for row in rows with key row.id {
+                    <li class="score-row" data-leading={String(row.rank == 1 && row.score > 0)}
+                        data-own={String(row.yours)}>
+                        <b class="score-rank" aria-label={`Место ${row.rank}`}>{row.rank}</b>
+                        <span class="score-name">
+                            {row.name}
+                            {if row.yours {
+                                    <small>{game == 1 ? 'Ваша команда' : 'Вы'}</small>
+                                }}
+                        </span>
+                        <strong class="score-points" aria-label={`${row.score} ${scoreUnit(row.score)}`}>
+                            {row.score}
+                        </strong>
+                    </li>
+                }}
+        </ol>
+    </div>
+}
+
+export comp GameScores(frame RoomSnapshot, game number, highlight bool = true) {
+    derived rows = standings(frame, game)
+    derived tiebreak = game == 1 && frame.canTiebreak
+
+    return <section class="game-scores" data-score-game={String(game)} aria-label={GAME_NAMES[game]}>
+        {if!highlight {
+                <h2 class="score-game-title">{GAME_NAMES[game]}</h2>
+            }}
+        {if rows.length == 0 {
+                <p class="score-empty">Участников пока нет.</p>
+            } else if highlight {
+                <div class="score-layout">
+                    <Winner rows={rows} game={game} tiebreak={tiebreak} />
+                    <Ranking rows={rows} game={game} />
+                </div>
+            } else {
+                <Ranking rows={rows} game={game} />
+            }}
+    </section>
+}
+
+export comp FinalScores(frame RoomSnapshot) {
+    return <div class="final-results" aria-label="Итоги всех игр">
+        {for game, _ in GAME_NAMES {
+                <GameScores frame={frame} game={game} highlight={false} />
+            }}
+    </div>
+}

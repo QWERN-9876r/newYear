@@ -1,0 +1,57 @@
+import { readClips, writeClips } from '../audio.js'
+
+export type MediaKind 'track' | 'photo'
+
+export store HostMedia() {
+    const tracks Map<number, File> = new Map()
+    const photos Map<number, File> = new Map()
+    let loadedKey = ''
+
+    public func get(kind MediaKind, index number) ?File {
+        return (kind == 'track' ? tracks : photos).get(index) ?? null
+    }
+
+    public func set(kind MediaKind, index number, file ?File) {
+        const files = kind == 'track' ? tracks : photos
+        if file == null {
+            files.delete(index)
+        } else {
+            files.set(index, file)
+        }
+    }
+
+    public func clear() {
+        tracks.clear()
+        photos.clear()
+        loadedKey = ''
+    }
+
+    public async func restore(key string) {
+        if loadedKey == key {
+            return
+        }
+        loadedKey = key
+        try {
+            const saved unknown = await readClips(key)
+            if loadedKey != key || !Array.isArray(saved) {
+                return
+            }
+            for entry in saved {
+                if !Array.isArray(entry) {
+                    continue
+                }
+                const index = entry[0]
+                const file = entry[1]
+                if typeof index == 'number' && file instanceof File && !tracks.has(index) {
+                    tracks.set(index, file)
+                }
+            }
+        } catch {
+            // IndexedDB is optional; the host can select clips in this tab.
+        }
+    }
+
+    public async func persist(key string) {
+        await writeClips(key, tracks)
+    }
+}

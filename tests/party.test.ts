@@ -120,6 +120,55 @@ test('one room plays all three games, including a music tiebreak', async () => {
   }
 });
 
+test('only the host can skip to game results, preserving earned points', async () => {
+  const originalNow = Date.now;
+  let now = originalNow();
+  Date.now = () => now;
+  try {
+    const host = await request('/rooms', 'POST', '', {}, 201);
+    const base = `/rooms/${host.room}`;
+    const lobby = await request(`${base}/state`, 'GET', host.token);
+    const act = (data: object, status = 200, token = host.token) =>
+      request(`${base}/action`, 'POST', token, data, status);
+    const advance = (frame: { phase: string; roundId: number }) =>
+      act({ action: 'advance', phase: frame.phase, roundId: frame.roundId });
+    const skip = (roundId: number) => ({ action: 'skip-game', roundId });
+    await act(skip(0), 400);
+    const guest = await request(`${base}/join`, 'POST', '', { name: 'Вера', invite: lobby.connect.invite }, 201);
+    await act({ action: 'fact', fact: 'Вера' }, 200, guest.token);
+    const other = await request(`${base}/join`, 'POST', '', { name: 'Олег', invite: lobby.connect.invite }, 201);
+    await act({ action: 'fact', fact: 'Олег' }, 200, other.token);
+    const first = await advance(lobby);
+    await act(skip(first.roundId), 400, lobby.connect.screenToken);
+    now = first.transition.end + 1;
+    const open = await advance(first);
+    const author = open.players.find((player: { name: string }) => player.name === open.prompt);
+    const voter = author.name === 'Вера' ? other : guest;
+    await act({ action: 'answer', roundId: open.roundId, option: author.id }, 200, voter.token);
+    const closed = await advance(open);
+    const revealed = await advance(closed);
+    const next = await advance(revealed);
+    await act(skip(first.roundId), 400);
+    const results = await act(skip(next.roundId));
+    expect(results).toMatchObject({ phase: 'gameOver', game: 0, deadline: 0, transition: null, reveal: null });
+    expect(results.players).toEqual(revealed.players);
+    expect(results.players.map((player: { facts: number }) => player.facts).sort()).toEqual([0, 1]);
+    await act(skip(next.roundId), 400);
+    const music = await advance(results);
+    now = music.transition.end + 1;
+    const listening = await advance(music);
+    expect(listening.phase).toBe('listening');
+    const scores = await act(skip(listening.roundId));
+    expect(scores).toMatchObject({ phase: 'gameOver', game: 1, deadline: 0, teams: [0, 0] });
+    const photos = await advance(scores);
+    const photoResults = await act(skip(photos.roundId));
+    expect(photoResults).toMatchObject({ phase: 'gameOver', game: 2 });
+    expect((await advance(photoResults)).phase).toBe('finished');
+  } finally {
+    Date.now = originalNow;
+  }
+});
+
 test('only the lobby host can manage test players within the room limit', async () => {
   const host = await request('/rooms', 'POST', '', {}, 201);
   const base = `/rooms/${host.room}`;
@@ -331,6 +380,6 @@ test('repeated incorrect PINs are rate limited even when followed by a correct P
   expect(Number(refused.headers.get('retry-after'))).toBeGreaterThan(0);
 });
 
-test('build uses the installed Rook 1.0.0', async () => {
-  expect((await Bun.file('node_modules/rooklang/package.json').json()).version).toBe('1.0.0');
+test('build uses the installed Rook 1.2.0', async () => {
+  expect((await Bun.file('node_modules/rooklang/package.json').json()).version).toBe('1.2.0');
 });

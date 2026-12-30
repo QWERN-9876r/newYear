@@ -1,0 +1,194 @@
+export const GAME_NAMES = ['Кто из наших?', 'Музыкальный батл', 'Что было дальше?']
+export const ROOM_LIMIT = 10
+export const MAX_TRACKS = 12
+export const MAX_PHOTOS = 5
+
+export type RoomRole 'host' | 'tv' | 'player'
+export type RoomPhase 'lobby' | 'ready' | 'listening' | 'open' | 'closed' | 'revealed' | 'gameOver' | 'finished'
+
+export interface Track {
+    title string
+    artist string
+}
+
+export interface PhotoStory {
+    question string
+    options string[]
+    answer number
+    story string
+    media string
+}
+
+export interface GameSettings {
+    tracks Track[]
+    photos PhotoStory[]
+}
+
+export interface RoomMember {
+    id string
+    name string
+    team number
+    facts number
+    photos number
+    ready bool
+    test bool
+}
+
+export interface PlayerIdentity {
+    id string
+    team number
+    fact string
+}
+
+export interface Vote {
+    option string
+    title string
+    artist string
+}
+
+export interface Mark {
+    title bool
+    artist bool
+}
+
+export type RoundPoints {[string]: number }
+
+export interface Reveal {
+    heading string
+    detail string
+    correctCount number
+    total number
+    points RoundPoints
+}
+
+export interface PublicReveal {
+    heading string
+    detail string
+    correctCount number
+    total number
+    points RoundPoints
+    own number
+}
+
+export interface GameTransition {
+    id number
+    from number
+    to number
+    start number
+    change number
+    end number
+}
+
+export interface Connection {
+    invite string
+    screenToken string
+}
+
+export interface Grading {
+    answers {[string]: Vote }
+    marks {[string]: Mark }
+    key ?Track
+}
+
+export interface RoomFrame<Identity> {
+    id string
+    role RoomRole
+    version number
+    now number
+    game number
+    phase RoomPhase
+    round number
+    roundId number
+    count number
+    deadline number
+    transition ?GameTransition
+    tiebreak bool
+    teamNames string[]
+    teams number[]
+    captains string[]
+    activeTeams number[]
+    roundTeams number[]
+    canTiebreak bool
+    players RoomMember[]
+    factCount number
+    prompt string
+    options string[]
+    media string
+    eligible bool
+    submitted number
+    ownAnswer ?Vote
+    reveal ?PublicReveal
+    own Identity
+    connect ?Connection
+    settings ?GameSettings
+    grading ?Grading
+    lan string
+}
+
+export type RoomSnapshot RoomFrame<?PlayerIdentity>
+export type PlayerFrame RoomFrame<PlayerIdentity>
+
+export interface RoomCredentials {
+    room string
+    token string
+}
+
+export interface UploadedMedia {
+    id string
+}
+
+export type RoomCommand {
+    action 'advance'
+    phase RoomPhase
+    roundId number
+} | {
+    action 'skip-game'
+    roundId number
+} | {
+    action 'fact'
+    fact string
+} | {
+    action 'team-name'
+    team number
+    name string
+} | {
+    action 'answer'
+    roundId number
+    option string
+} | {
+    action 'answer'
+    roundId number
+    title string
+    artist string
+} | {
+    action 'add-test-player'
+    name string
+    fact string
+} | {
+    action 'remove-test-player' | 'captain'
+    playerId string
+} | {
+    action 'team'
+    playerId string
+    team number
+} | {
+    action 'grade'
+    roundId number
+    team number
+    title bool
+    artist bool
+} | {
+    action 'settings'
+    tracks Track[]
+    photos PhotoStory[]
+} | {
+    action 'add-team' | 'tiebreak'
+}
+
+export func roundLabel(game, round, count number, tiebreak bool) string {
+    if tiebreak {
+        return 'Тай-брейк'
+    }
+    const name = ['История', 'Трек', 'Кадр'][game]
+    return `${name} ${round + 1} из ${count}`
+}

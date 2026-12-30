@@ -1,0 +1,99 @@
+import { RoomRole } from '../room-protocol.rk'
+import { mountDistantSleigh } from './distant-sleigh.rk'
+import { snowReady } from './snow-loader.js'
+
+export interface SnowRenderer {
+    start func(number)
+    stop func()
+    dispose func()
+}
+
+export interface SnowModule {
+    createWinterSnow func(HTMLCanvasElement, {[string]: bool | number }) SnowRenderer
+}
+
+interface ActiveStorm {
+    title string
+    shift number
+    startedAt number
+}
+
+export store SnowSceneState() {
+    public state storm ?ActiveStorm = null
+
+    public func start(title string, shift number) {
+        storm = { title, shift, startedAt: performance.now() + shift }
+    }
+
+    public func finish() {
+        storm = null
+    }
+}
+
+export comp SnowScene(role RoomRole, scene SnowSceneState) {
+    ref background
+    ref foreground
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)')
+    let renderer ?SnowModule = null
+    let ambient ?SnowRenderer = null
+    let flakes ?SnowRenderer = null
+
+    func updateSnow(storm ?ActiveStorm) {
+        const module = renderer
+        if module == null {
+            return
+        }
+        if role == 'tv' && ambient == null {
+            ambient = module.createWinterSnow(background, {})
+        }
+        if reduced.matches {
+            ambient?.stop()
+            flakes?.stop()
+            return
+        }
+        ambient?.start(performance.now())
+        if storm == null {
+            flakes?.stop()
+        } else {
+            flakes ??= module.createWinterSnow(foreground, { storm: true })
+            flakes?.start(storm.startedAt)
+        }
+    }
+
+    effect {
+        updateSnow(scene.storm)
+    }
+
+    mount {
+        let active = true
+        const stopSleigh = role == 'tv' ? mountDistantSleigh(reduced) : null
+
+        func updatePreference() {
+            updateSnow(scene.storm)
+        }
+
+        reduced.addEventListener('change', updatePreference)
+        snowReady.then(module => {
+                if active {
+                    renderer = module as ?SnowModule
+                    updateSnow(scene.storm)
+                }
+            })
+        defer {
+            active = false
+            reduced.removeEventListener('change', updatePreference)
+            ambient?.dispose()
+            flakes?.dispose()
+            stopSleigh?.()
+        }
+    }
+
+    return <>
+        <div id="back-snow" aria-hidden="true"><canvas id="ambient" ref={background}></canvas></div>
+        <div id="transition" aria-hidden="true" hidden={scene.storm == null}
+            style={`--shift:${scene.storm?.shift ?? 0}ms`}>
+            <canvas ref={foreground}></canvas>
+            <strong>{scene.storm?.title ?? ''}</strong>
+        </div>
+    </>
+}

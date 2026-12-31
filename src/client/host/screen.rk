@@ -1,10 +1,9 @@
 import {
     GAME_NAMES, ROOM_LIMIT, FamilyFact, Grading, Mark, RoomMember, RoomSnapshot, roundLabel
 } from '../../room-protocol.rk'
-import { DesktopRoom, PARTY_NAME, RoomQr, RoundClock } from '../views.rk'
+import { GlassToggle, DesktopRoom, PARTY_NAME, RoomQr, RoundClock } from '../views.rk'
 import { FinalScores, GameScores } from '../results.rk'
 import { GlassLayer } from 'liquid-glass-rook/index.rk'
-import { monitorGlass } from '../monitor-glass.js'
 import './styles.css'
 
 export interface TeamGrade {
@@ -399,16 +398,8 @@ comp HostRoom(room DesktopRoom, frame RoomSnapshot, actions HostActions, api str
 }
 
 export comp HostScreen(room DesktopRoom, api string, actions HostActions) {
-    ref screen
-    mount {
-        const stop = room.glass ? monitorGlass(screen, () => {
-            room.disableGlass()
-        }) : null
-        defer {
-            stop?.()
-        }
-    }
-    return <div class="host-screen" ref={screen}>
+    return <div class="host-screen">
+        <GlassToggle enabled={room.glass} toggle={() => room.toggleGlass()} />
         {if room.frame != null {
                 <HostRoom api={api} room={room} frame={room.frame as RoomSnapshot} actions={actions} />
             } else {

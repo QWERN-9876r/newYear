@@ -18,6 +18,9 @@ const HAPTIC_DURATION_MS = 500
 const SWEEP_COLORS = ['#e6fff8', '#77d6c4', '#178167', '#ffce80']
 
 func sweepUp(change func()) bool {
+    if matchMedia('(prefers-reduced-motion: reduce)').matches {
+        return false
+    }
     return sweepPage({
         at: { x: window.innerWidth / 2, y: window.innerHeight },
         from: 'bottom',
@@ -481,7 +484,10 @@ comp PartyApp(configuredApi string) {
             }, 'music')
     }
 
-    func openFullscreen() {
+    func openFullscreen(event MouseEvent) {
+        if (event.target as HTMLElement).closest('.glass-toggle') {
+            return
+        }
         if document.fullscreenEnabled && document.fullscreenElement == null {
             document.documentElement.requestFullscreen().catch(() => {
                     message('Не удалось открыть полноэкранный режим.', 5000)

@@ -1,7 +1,6 @@
 import { GAME_NAMES, ROOM_LIMIT, RoomSnapshot, roundLabel } from '../../room-protocol.rk'
-import { DesktopRoom, PARTY_NAME, RoomQr, RoundClock, TeamScores } from '../views.rk'
+import { GlassToggle, DesktopRoom, PARTY_NAME, RoomQr, RoundClock, TeamScores } from '../views.rk'
 import { GlassLayer } from 'liquid-glass-rook/index.rk'
-import { monitorGlass } from '../monitor-glass.js'
 import './styles.css'
 import { FinalScores, GameScores } from '../results.rk'
 
@@ -145,17 +144,8 @@ comp TvRoom(room DesktopRoom, frame RoomSnapshot, api string) {
 }
 
 export comp TvScreen(room DesktopRoom, api string) {
-    ref screen
-    mount {
-        const stop = room.glass ? monitorGlass(screen, () => {
-            room.disableGlass()
-        }) : null
-        defer {
-            stop?.()
-        }
-    }
-
-    return <div class="tv-screen" ref={screen}>
+    return <div class="tv-screen">
+        <GlassToggle enabled={room.glass} toggle={() => room.toggleGlass()} />
         {if room.frame != null {
                 <TvRoom room={room} frame={room.frame as RoomSnapshot} api={api} />
             } else {

@@ -1,3 +1,4 @@
+import { initialGlass, saveGlass, glassAvailable } from './glass-mode.js'
 import { GlassLayer } from 'liquid-glass-rook/index.rk'
 import qrcode from 'qrcode-generator'
 import { RoomSnapshot } from '../room-protocol.rk'
@@ -11,10 +12,11 @@ export store DesktopRoom() {
     public state locked = false
     public state effects = true
     public state seconds = 0
-    public state glass = !matchMedia('(prefers-reduced-motion: reduce)').matches
+    public state glass = initialGlass()
 
-    public func disableGlass() {
-        glass = false
+    public func toggleGlass() {
+        glass = !glass
+        saveGlass(glass)
     }
 
     public func show(next ?RoomSnapshot, invite, tv string, transition, sound bool) {
@@ -60,4 +62,12 @@ export comp TeamScores(room DesktopRoom, frame RoomSnapshot) {
                 </span>
             }}
     </div>
+}
+
+export comp GlassToggle(enabled bool, toggle func()) {
+    return <button type="button" class="glass-toggle" aria-pressed={String(enabled)}
+        disabled={!glassAvailable} onClick={toggle()}
+        title={!glassAvailable ? 'WebGL2 недоступен' : enabled ? 'Перейти на CSS' : 'Включить Liquid Glass'}>
+        Стекло
+    </button>
 }

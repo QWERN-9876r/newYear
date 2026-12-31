@@ -165,3 +165,19 @@ html[data-role="tv"] #back-snow { display: block; position: fixed; }
   *, *::before, *::after { animation: none !important; }
   #transition:not([hidden])::before, #transition strong { opacity: 1; }
 }
+
+.glass-toggle {
+  display: flex; align-items: center; justify-content: center; gap: 6px; flex: none;
+  min-height: 40px; padding: 0 12px; border-radius: 24px;
+  background: #092a24d9; border: 1px solid #ffffff40; color: #fff6dd;
+  font: 600 13px/1 system-ui, sans-serif;
+}
+.glass-toggle::before {
+  content: ''; width: 8px; height: 8px; border-radius: 50%;
+  border: 1px solid currentColor;
+}
+.glass-toggle[aria-pressed="true"]::before { background: #84efcd; border-color: #84efcd; }
+.glass-toggle:disabled { opacity: .55; }
+.player-header .player-name { margin-left: auto; }
+.host-screen > .glass-toggle { margin: 8px 12px 8px auto; }
+.tv-screen > .glass-toggle { position: fixed; bottom: 8px; right: 8px; z-index: 5; }

@@ -1,12 +1,11 @@
 import { FinalScores, GameScores } from '../results.rk'
-import { PARTY_NAME } from '../views.rk'
+import { GlassToggle, PARTY_NAME } from '../views.rk'
 import { GAME_NAMES, ROOM_LIMIT, roundLabel, PlayerFrame } from '../../room-protocol.rk'
 import { LISTENING_MS, answeringMs } from '../../round-timing.rk'
 import { PlayerUi } from './state.rk'
 import { mountGlobe } from './globe.js'
 import { GlassLayer } from 'liquid-glass-rook/index.rk'
 import 'liquid-glass-rook/styles.css'
-import { monitorGlass } from '../monitor-glass.js'
 
 const OPTION_LETTERS = ['А', 'Б', 'В']
 
@@ -326,20 +325,11 @@ comp ActiveGame(frame PlayerFrame, phone PlayerUi, actions PlayerActions) {
 }
 
 export comp PlayerScreen(phone PlayerUi, actions PlayerActions) {
-    ref screen
-    mount {
-        const stop = phone.glass ? monitorGlass(screen, () => {
-            phone.disableGlass()
-        }) : null
-        defer {
-            stop?.()
-        }
-    }
-
-    return <article ref={screen} class="player-screen" data-glass-fallback={matchMedia('(prefers-reduced-motion: reduce)').matches ? 'reduced-motion' : null} data-game={String(phone.frame?.game ?? -1)}>
+    return <article class="player-screen" data-game={String(phone.frame?.game ?? -1)}>
         <header class="player-header">
             <span class="player-brand"><img src="./icons/favicon-32.png" width={32} height={32} alt="" />{PARTY_NAME}</span>
             <span class="player-name">{playerName(phone.frame)}</span>
+            <GlassToggle enabled={phone.glass} toggle={() => phone.toggleGlass()} />
         </header>
         {if phone.frame == null {
                 <>{if phone.pending == 'restore' {

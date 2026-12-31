@@ -17,6 +17,15 @@ const CLOCK_INTERVAL_MS = 150
 const HAPTIC_DURATION_MS = 500
 const SWEEP_COLORS = ['#e6fff8', '#77d6c4', '#178167', '#ffce80']
 
+func sweepUp(change func()) bool {
+    return sweepPage({
+        at: { x: window.innerWidth / 2, y: window.innerHeight },
+        from: 'bottom',
+        colors: SWEEP_COLORS,
+        change
+    })
+}
+
 func buzz() bool {
     try {
         return navigator.vibrate?.(HAPTIC_DURATION_MS) == true
@@ -174,12 +183,7 @@ comp PartyApp(configuredApi string) {
             feedback.hide()
             const firstGame = change.from == -1 && change.to == 0
             const glass = role == 'player' ? phone.glass : desktop.glass
-            const sweeping = firstGame && glass && now() < change.change && sweepPage({
-                at: { x: window.innerWidth / 2, y: 0 },
-                from: 'top',
-                colors: SWEEP_COLORS,
-                change: revealGame
-            })
+            const sweeping = firstGame && glass && now() < change.change && sweepUp(revealGame)
             if !sweeping {
                 snow.start(title, Math.min(0, change.start - now()))
                 transitionTimers.push(window.setTimeout(revealGame, Math.max(0, change.change - now()) + 15))
@@ -255,12 +259,7 @@ comp PartyApp(configuredApi string) {
                 apply(next)
                 resolve()
             }
-            const sweeping = sweepPage({
-                at: { x: window.innerWidth / 2, y: window.innerHeight },
-                from: 'bottom',
-                colors: SWEEP_COLORS,
-                change: reveal
-            })
+            const sweeping = sweepUp(reveal)
             if sweeping && !shown {
                 timeout = window.setTimeout(reveal, 2400)
             } else {

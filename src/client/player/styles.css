@@ -135,12 +135,34 @@ html[data-role="player"] {
 .player-screen .lg-canvas {
   position: absolute; z-index: -1; pointer-events: none; max-width: none;
 }
-.player-screen :is(.player-option, .player-clock, .player-confirmation, .player-text-action, .player-form input, .player-form textarea) {
+.player-screen :is(.player-option, .player-clock, .player-confirmation, .player-text-action, .player-form input, .player-form textarea, .player-form select) {
   background: var(--glass-fill);
   box-shadow: var(--glass-edge);
   border-radius: 16px;
 }
 .player-screen .player-text-action { padding-inline: 14px; border-radius: 999px; }
+.player-form select {
+  min-height: 48px; width: 100%; padding: .65rem .75rem;
+  color: inherit; border: 0; font-size: 1rem;
+}
+.player-form option { background: var(--player-surface); }
+.player-team-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.snow-globe {
+  display: grid; justify-items: center; gap: .6rem; align-self: center;
+  margin-block: auto; background: none; border: 0; color: var(--player-muted);
+  font-size: .875rem; touch-action: manipulation; border-radius: 20px;
+}
+.snow-globe canvas {
+  width: min(62vw, 31svh, 260px); aspect-ratio: 1; border-radius: 50%;
+  background: radial-gradient(ellipse at 30% 15%, #ffffff35, transparent 32%),
+    radial-gradient(circle at 50% 72%, #24765e, #0b332d 75%);
+  box-shadow: inset 0 2px 3px #fff9, inset 0 0 18px #b9fff84d, 0 8px 32px #0003;
+}
+.snow-globe:active canvas { scale: .97; }
+@media (prefers-reduced-motion: reduce) {
+  .snow-globe { pointer-events: none; }
+  .snow-globe span { display: none; }
+}
 .player-screen .player-option[aria-pressed="true"] {
   background: var(--player-accent);
   box-shadow: inset 0 1px 0 #fff9, inset 0 -2px 4px #0002;

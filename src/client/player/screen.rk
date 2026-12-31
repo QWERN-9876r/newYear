@@ -3,6 +3,7 @@ import { PARTY_NAME } from '../views.rk'
 import { GAME_NAMES, ROOM_LIMIT, roundLabel, PlayerFrame } from '../../room-protocol.rk'
 import { LISTENING_MS, answeringMs } from '../../round-timing.rk'
 import { PlayerUi } from './state.rk'
+import { mountGlobe } from './globe.js'
 import { GlassLayer } from 'liquid-glass-rook/index.rk'
 import 'liquid-glass-rook/styles.css'
 import { monitorGlass } from '../monitor-glass.js'
@@ -11,10 +12,12 @@ const OPTION_LETTERS = ['А', 'Б', 'В']
 
 export interface PlayerActions {
     join func(string)
+    joinTeam func(number)
+    createTeam func(string)
     renameTeam func(number)
     answer func()
     submitSong func()
-    testVibration func()
+
 }
 
 comp Intro(title string, description string = '') {
@@ -52,24 +55,91 @@ comp Join(phone PlayerUi, join func(string)) {
     </>
 }
 
+comp SnowGlobe() {
+    ref canvas
+    let shake func() = () => {}
+
+    mount {
+        const globe = mountGlobe(canvas)
+        shake = globe.shake
+        defer globe.dispose()
+    }
+
+    return <button type="button" class="snow-globe" aria-label="Встряхнуть снежный шар" onClick={shake()}>
+        <canvas ref={canvas} aria-hidden="true"></canvas>
+        <span>Встряхнуть шар</span>
+    </button>
+}
+
 comp Lobby(frame PlayerFrame, phone PlayerUi, actions PlayerActions) {
+    state editing = ''
+    state newName = ''
+    derived creating = editing == 'create'
+    derived captain = frame.captains[frame.own.team] == frame.own.id
+
+    func changeTeam(event Event) {
+        const team = Number((event.currentTarget as HTMLSelectElement).value)
+        if team != frame.own.team {
+            actions.joinTeam(team)
+        }
+    }
+
     func submitTeam(event Event) {
         event.preventDefault()
-        actions.renameTeam(frame.own.team)
+        if creating {
+            actions.createTeam(newName)
+        } else {
+            actions.renameTeam(frame.own.team)
+        }
+    }
+
+    effect {
+        if phone.pending == 'create-team' && frame.teamNames[frame.own.team] == newName.trim() {
+            editing = ''
+            newName = ''
+        }
     }
 
     return <>
         <div class="player-content player-enter">
             <Intro title="Ты в игре!" description="Ждём, когда ведущий начнёт первую игру." />
-            <p class="player-note">Ваша команда <strong>{frame.teamNames[frame.own.team]}</strong>{frame.captains[frame.own.team] == frame.own.id ? ' · Капитан' : ''}</p>
-            {if frame.captains[frame.own.team] == frame.own.id {
-                    <form class="player-form" data-form="team-name" data-team={String(frame.own.team)} onSubmit={submitTeam}>
-                        <label>Название команды<input name="name" maxlength={32} required value={phone.teamName} onInput={phone.editTeam((event.currentTarget as HTMLInputElement).value)} /></label>
-                        <button type="submit" class="player-text-action" disabled={phone.pending != ''}>{phone.pending == 'team-name' ? 'Сохраняем…' : 'Сохранить название'}</button>
+            <div class="player-form">
+                <label>Ваша команда {captain ? ' · Капитан' : ''}
+                    <select disabled={phone.pending != '' || editing != ''} onChange={changeTeam}>
+                        {for team, title in frame.teamNames with key team {
+                            <option value={String(team)} selected={team == frame.own.team}>
+                                {title} · {frame.players.filter(member => member.team == team).length}
+                            </option>
+                        }}
+                    </select>
+                </label>
+                {if editing != '' {
+                    <form class="player-form" data-form="team-name" onSubmit={submitTeam}>
+                        <label>{creating ? 'Название новой команды' : 'Название команды'}
+                            {if creating {
+                                <input name="name" maxlength={32} required bind:value={newName} />
+                            } else {
+                                <input name="name" maxlength={32} required value={phone.teamName} onInput={phone.editTeam((event.currentTarget as HTMLInputElement).value)} />
+                            }}
+                        </label>
+                        <button type="submit" class="player-text-action" disabled={phone.pending != '' || (creating ? newName.trim() == '' : phone.teamName.trim() == '')}>
+                            {phone.pending != '' ? 'Сохраняем…' : creating ? 'Создать команду' : 'Сохранить название'}
+                        </button>
                     </form>
+                    <button type="button" class="player-text-action" disabled={phone.pending != ''} onClick={editing = ''}>Отмена</button>
+                } else {
+                    <div class="player-team-actions">
+                        {if frame.teamNames.length < ROOM_LIMIT {
+                            <button type="button" class="player-text-action" disabled={phone.pending != ''} onClick={editing = 'create'}>Новая команда</button>
+                        }}
+                        {if captain {
+                            <button type="button" class="player-text-action" disabled={phone.pending != ''} onClick={editing = 'rename'}>Переименовать</button>
+                        }}
+                    </div>
                 }}
-            <button type="button" class="player-text-action" data-click="vibration-test" onClick={actions.testVibration}>Проверить вибрацию</button>
+            </div>
         </div>
+        <SnowGlobe />
         <footer class="player-action">
             <p class="player-activity">{frame.players.length} из {ROOM_LIMIT} в комнате</p>
         </footer>

@@ -60,7 +60,7 @@ html[data-role="host"] dialog :is(.secondary, input, select, textarea, fieldset)
 .fact-list { display: grid; gap: .75rem; margin: 1rem 0 0; padding: 0; list-style: none; }
 .fact-list:empty { display: none; }
 .fact-list li {
-  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto;
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) minmax(165px, 1fr) auto;
   gap: .75rem; align-items: center; overflow-wrap: anywhere;
   padding-top: .75rem; border-top: 1px solid var(--line);
 }

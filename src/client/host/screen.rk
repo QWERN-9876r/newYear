@@ -1,5 +1,5 @@
 import {
-    GAME_NAMES, ROOM_LIMIT, Grading, Mark, RoomMember, RoomSnapshot, roundLabel
+    GAME_NAMES, ROOM_LIMIT, FamilyFact, Grading, Mark, RoomMember, RoomSnapshot, roundLabel
 } from '../../room-protocol.rk'
 import { DesktopRoom, PARTY_NAME, RoomQr, RoundClock } from '../views.rk'
 import { FinalScores, GameScores } from '../results.rk'
@@ -17,7 +17,7 @@ export interface HostActions {
     create func(HTMLFormElement)
     advance func(TeamGrade[])
     skipGame func(number)
-    setFact func(string, string)
+    assignFact func(string, string, string)
     addTeam func()
     assignTeam func(string, number)
     setCaptain func(string)
@@ -112,10 +112,57 @@ comp PlayerRow(member RoomMember, frame RoomSnapshot, actions HostActions) {
     </li>
 }
 
-comp FamilyFacts(room DesktopRoom, frame RoomSnapshot, actions HostActions) {
+func savedFacts(key string, frame RoomSnapshot) FamilyFact[] {
+    const saved, invalid = decode<FamilyFact[]>(localStorage.getItem(key) ?? '[]')
+    const entries FamilyFact[] = invalid == null ? saved : []
+    for entry in frame.familyFacts ?? [] {
+        if !entries.some(item => item.name.toLowerCase() == entry.name.toLowerCase()) {
+            entries.push({ name: entry.name, fact: entry.fact })
+        }
+    }
+    return entries
+}
+
+comp FamilyFacts(room DesktopRoom, frame RoomSnapshot, actions HostActions, api string) {
+    const key = 'party-family-facts:' + api
+    state entries = savedFacts(key, frame)
+    state error = ''
     state name = ''
     state fact = ''
     ref editor
+
+    mount {
+        persist(entries)
+    }
+
+    func persist(next FamilyFact[]) bool {
+        try {
+            localStorage.setItem(key, JSON.stringify(next))
+            entries = next
+            error = ''
+            return true
+        } catch {
+            error = 'Не удалось сохранить факты в этом браузере.'
+            return false
+        }
+    }
+
+    func update(author, text string) {
+        const normalized = author.toLowerCase()
+        const next = entries.filter(item => item.name.toLowerCase() != normalized)
+        if text != '' {
+            next.push({ name: author, fact: text })
+        }
+        if !persist(next) {
+            return
+        }
+        const current = frame.familyFacts?.find(item => item.name.toLowerCase() == normalized)
+        if current != null {
+            actions.assignFact(author, text, text == '' ? '' : current.playerId)
+        }
+        name = ''
+        fact = ''
+    }
 
     func edit(author, text string) {
         name = author
@@ -125,15 +172,16 @@ comp FamilyFacts(room DesktopRoom, frame RoomSnapshot, actions HostActions) {
 
     func save(event Event) {
         event.preventDefault()
-        actions.setFact(name, fact)
+        update(name.trim(), fact.trim())
     }
 
     return <section class="panel family-facts" data-glass-host>
         <HostGlass room={room} />
         <h2>Семейные факты</h2>
-        <p>Укажите имя, под которым игрок войдёт в комнату. Для начала игры нужны два игрока с фактами.</p>
+        <p>Факты сохраняются в этом браузере для следующих комнат. Когда гости подключатся, выберите игрока для каждого факта.</p>
+        <p role="alert" hidden={error == ''}>{error}</p>
         <form onSubmit={save}>
-            <label>Имя игрока
+            <label>Имя гостя
                 <input list="fact-authors" maxlength={32} required bind:value={name} />
             </label>
             <datalist id="fact-authors">
@@ -147,13 +195,23 @@ comp FamilyFacts(room DesktopRoom, frame RoomSnapshot, actions HostActions) {
             <button class="primary" disabled={name.trim() == '' || fact.trim() == ''}>Сохранить факт</button>
         </form>
         <ul class="fact-list">
-            {for entry in frame.familyFacts ?? [] with key entry.name {
+            {for entry in entries with key entry.name {
+                const assigned = frame.familyFacts?.find(item => item.name.toLowerCase() == entry.name.toLowerCase())?.playerId ?? ''
+                const choice = assigned == '' ? 'Выбрать игрока' : 'Снять назначение'
                 <li>
                     <strong>{entry.name}</strong>
                     <p>{entry.fact}</p>
+                    <select aria-label={`Игрок для факта ${entry.name}`} disabled={frame.players.length == 0}
+                        onChange={actions.assignFact(entry.name, entry.fact, (event.currentTarget as HTMLSelectElement).value)}>
+                        <option value="" selected={assigned == ''}>{choice}</option>
+                        {for member in frame.players with key member.id {
+                            <option value={member.id} selected={member.id == assigned}
+                                disabled={member.ready && member.id != assigned}>{member.name}</option>
+                        }}
+                    </select>
                     <div class="controls">
                         <button type="button" class="secondary" onClick={edit(entry.name, entry.fact)}>Изменить</button>
-                        <button type="button" class="secondary" onClick={actions.setFact(entry.name, '')}>Удалить</button>
+                        <button type="button" class="secondary" onClick={update(entry.name, '')}>Удалить</button>
                     </div>
                 </li>
             }}
@@ -161,7 +219,7 @@ comp FamilyFacts(room DesktopRoom, frame RoomSnapshot, actions HostActions) {
     </section>
 }
 
-comp HostLobby(room DesktopRoom, frame RoomSnapshot, actions HostActions) {
+comp HostLobby(room DesktopRoom, frame RoomSnapshot, actions HostActions, api string) {
     return <div class="lobby-grid">
         <section class="panel join-panel" data-glass-host>
             <HostGlass room={room} />
@@ -186,7 +244,7 @@ comp HostLobby(room DesktopRoom, frame RoomSnapshot, actions HostActions) {
                     Добавить команду
                 </button>
             </div>
-            <small>Капитаны выбирают названия с телефонов.</small>
+            <small>Игроки могут выбрать или создать команду с телефона.</small>
             <ul class="roster">
                 {for member in frame.players with key member.id {
                         <PlayerRow member={member} frame={frame} actions={actions} />
@@ -209,7 +267,7 @@ comp HostLobby(room DesktopRoom, frame RoomSnapshot, actions HostActions) {
                 </button>
             </div>
         </section>
-        <FamilyFacts room={room} frame={frame} actions={actions} />
+        <FamilyFacts api={api} room={room} frame={frame} actions={actions} />
     </div>
 }
 
@@ -322,12 +380,12 @@ comp HostRound(room DesktopRoom, frame RoomSnapshot, actions HostActions) {
     </section>
 }
 
-comp HostRoom(room DesktopRoom, frame RoomSnapshot, actions HostActions) {
+comp HostRoom(room DesktopRoom, frame RoomSnapshot, actions HostActions, api string) {
     return <div class="host-shell">
         <h1>Пульт ведущего</h1>
         <HostTools room={room} frame={frame} actions={actions} />
         {if frame.phase == 'lobby' {
-                <HostLobby room={room} frame={frame} actions={actions} />
+                <HostLobby api={api} room={room} frame={frame} actions={actions} />
             } else if frame.phase == 'finished' {
                 <h2 class="score-host-final-title">Итоги вечера</h2>
                 <FinalScores frame={frame} />
@@ -352,7 +410,7 @@ export comp HostScreen(room DesktopRoom, api string, actions HostActions) {
     }
     return <div class="host-screen" ref={screen}>
         {if room.frame != null {
-                <HostRoom room={room} frame={room.frame as RoomSnapshot} actions={actions} />
+                <HostRoom api={api} room={room} frame={room.frame as RoomSnapshot} actions={actions} />
             } else {
                 <Welcome room={room} api={api} create={actions.create} />
             }}

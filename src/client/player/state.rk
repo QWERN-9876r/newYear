@@ -7,7 +7,7 @@ func frameKey(frame ?PlayerFrame) string {
         return ''
     }
     const lobby = frame.phase == 'lobby'
-    ? [frame.players.length, frame.own.team, frame.teamNames[frame.own.team], frame.captains[frame.own.team]]
+    ? [frame.players.map(member => member.team), frame.own.team, frame.teamNames, frame.captains]
     : []
     return JSON.stringify([frame.own.id, frame.roundId, frame.phase, frame.eligible, frame.ownAnswer != null, lobby])
 }

@@ -39,6 +39,12 @@ export interface FamilyFact {
     fact string
 }
 
+export interface RoomFact {
+    name string
+    fact string
+    playerId string
+}
+
 export interface PlayerIdentity {
     id string
     team number
@@ -115,7 +121,7 @@ export interface RoomFrame<Identity> {
     canTiebreak bool
     players RoomMember[]
     factCount number
-    familyFacts ?FamilyFact[]
+    familyFacts ?RoomFact[]
     prompt string
     options string[]
     media string
@@ -153,6 +159,17 @@ export type RoomCommand {
     action 'set-fact'
     name string
     fact string
+} | {
+    action 'assign-fact'
+    name string
+    fact string
+    playerId string
+} | {
+    action 'join-team'
+    team number
+} | {
+    action 'create-team'
+    name string
 } | {
     action 'team-name'
     team number

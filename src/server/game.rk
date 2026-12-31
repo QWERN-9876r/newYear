@@ -1,7 +1,7 @@
 import { randomBytes, randomInt } from 'node:crypto'
 import { LISTENING_MS, answeringMs } from '../round-timing.rk'
 import {
-    GAME_NAMES, ROOM_LIMIT, MAX_TRACKS, MAX_PHOTOS, FamilyFact, GameTransition, Mark, PhotoStory, PublicReveal,
+    GAME_NAMES, ROOM_LIMIT, MAX_TRACKS, MAX_PHOTOS, FamilyFact, RoomFact, GameTransition, Mark, PhotoStory, PublicReveal,
     Reveal, RoomPhase, RoomRole, RoomSnapshot, RoundPoints, Track, Vote
 } from '../room-protocol.rk'
 
@@ -16,6 +16,7 @@ type Player {
     token string
     name string
     fact string
+    factAuthor ?string
     team number
     facts number
     photos number
@@ -171,7 +172,7 @@ export func join(room Room, name unknown) Player {
     }
     const team = sizes.indexOf(Math.min(...sizes))
     const prepared = room.familyFacts?.find(entry => entry.name.toLowerCase() == nickname.toLowerCase())
-    const player Player = { id: secret(), token: secret(), name: nickname, fact: prepared?.fact ?? '', team, facts: 0, photos: 0, test: false }
+    const player Player = { id: secret(), token: secret(), name: nickname, fact: prepared?.fact ?? '', factAuthor: null, team, facts: 0, photos: 0, test: false }
     room.players.push(player)
     assignCaptains(room)
     return player
@@ -388,8 +389,41 @@ export func action(room Room, actor Actor, value ?JsonObject, now number, hasMed
     actAsHost(room, value, now, hasMedia)
 }
 
+func addTeam(room Room, name string) {
+    if room.phase != 'lobby' || room.teams.length >= ROOM_LIMIT {
+        fail('В лобби можно создать до десяти команд.')
+    }
+    room.teamNames = [...teamNames(room), name]
+    room.captains.push('')
+    room.teams.push(0)
+}
+
 func answerAsPlayer(room Room, player Player, value JsonObject, now number) {
     const name = value.action
+    if name == 'join-team' || name == 'create-team' {
+        if room.phase != 'lobby' {
+            fail('Выбрать команду можно только до начала игры.')
+        }
+        if name == 'create-team' {
+            const title = clean(value.name, 32, 'Название команды')
+            if title == '' {
+                fail('Введите название команды.')
+            }
+            if teamNames(room).some(entry => entry.toLowerCase() == title.toLowerCase()) {
+                fail('Такое название уже занято.')
+            }
+            addTeam(room, title)
+            player.team = room.teams.length - 1
+        } else {
+            const team = value.team
+            if typeof team != 'number' || !Number.isInteger(team) || team < 0 || team >= room.teams.length {
+                fail('Команда недоступна.')
+            }
+            player.team = team as number
+        }
+        assignCaptains(room)
+        return
+    }
     if name == 'team-name' {
         if room.phase != 'lobby' || room.captains[player.team] != player.id {
             fail('Название меняет капитан команды до начала игры.')
@@ -443,9 +477,38 @@ func answerAsPlayer(room Room, player Player, value JsonObject, now number) {
     room.answers[key] = { option, title: '', artist: '' }
 }
 
+func assignFact(room Room, value JsonObject) {
+    if room.phase != 'lobby' {
+        fail('Факты можно менять только до начала игры.')
+    }
+    const author = clean(value.name, 32, 'Имя')
+    const text = clean(value.fact, 240, 'Семейный факт')
+    const target = findPlayer(room, value.playerId)
+    if author == '' || (value.playerId != '' && (target == null || text == '')) {
+        fail('Проверьте имя, факт и выбранного игрока.')
+    }
+    const key = author.toLowerCase()
+    if target != null && target.fact != '' && (target.factAuthor ?? target.name).toLowerCase() != key {
+        fail('У этого игрока уже есть факт. Сначала снимите назначение.')
+    }
+    room.familyFacts = (room.familyFacts ?? []).filter(entry => entry.name.toLowerCase() != key)
+    for member in room.players {
+        if (member.factAuthor ?? member.name).toLowerCase() == key {
+            member.fact = ''
+            member.factAuthor = null
+        }
+    }
+    if target != null {
+        target.fact = text
+        target.factAuthor = author
+    }
+}
+
 func actAsHost(room Room, value JsonObject, now number, hasMedia func(string) bool) {
     const name = value.action
     switch name {
+    case 'assign-fact':
+        assignFact(room, value)
     case 'set-fact':
         if room.phase != 'lobby' {
             fail('Факты можно менять только до начала игры.')
@@ -484,17 +547,12 @@ func actAsHost(room Room, value JsonObject, now number, hasMedia func(string) bo
     case 'settings':
         settings(room, value, hasMedia)
     case 'add-team':
-        if room.phase != 'lobby' || room.teams.length >= ROOM_LIMIT {
-            fail('В лобби можно создать до десяти команд.')
-        }
         const names = teamNames(room)
         let number = names.length + 1
         for names.some(entry => entry.toLowerCase() == `команда ${number}`) {
             number++
         }
-        room.teamNames = [...names, `Команда ${number}`]
-        room.captains.push('')
-        room.teams.push(0)
+        addTeam(room, `Команда ${number}`)
     case 'team':
         const member = findPlayer(room, value.playerId)
         const team = value.team
@@ -547,12 +605,16 @@ func actAsHost(room Room, value JsonObject, now number, hasMedia func(string) bo
     }
 }
 
-func lobbyFacts(room Room) FamilyFact[] {
-    const entries = (room.familyFacts ?? []).filter(entry =>
-        !room.players.some(member => member.name.toLowerCase() == entry.name.toLowerCase()))
+func lobbyFacts(room Room) RoomFact[] {
+    const entries RoomFact[] = []
+    for entry in room.familyFacts ?? [] {
+        if !room.players.some(member => member.name.toLowerCase() == entry.name.toLowerCase()) {
+            entries.push({ name: entry.name, fact: entry.fact, playerId: '' })
+        }
+    }
     for member in room.players {
         if member.fact != '' {
-            entries.push({ name: member.name, fact: member.fact })
+            entries.push({ name: member.factAuthor ?? member.name, fact: member.fact, playerId: member.id })
         }
     }
     return entries

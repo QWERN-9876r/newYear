@@ -15,6 +15,7 @@ import { DesktopRoom } from './views.rk'
 const POLL_INTERVAL_MS = 750
 const CLOCK_INTERVAL_MS = 150
 const HAPTIC_DURATION_MS = 500
+const SWEEP_COLORS = ['#e6fff8', '#77d6c4', '#178167', '#ffce80']
 
 func buzz() bool {
     try {
@@ -176,7 +177,7 @@ comp PartyApp(configuredApi string) {
             const sweeping = firstGame && glass && now() < change.change && sweepPage({
                 at: { x: window.innerWidth / 2, y: 0 },
                 from: 'top',
-                colors: ['#e6fff8', '#77d6c4', '#178167', '#ffce80'],
+                colors: SWEEP_COLORS,
                 change: revealGame
             })
             if !sweeping {
@@ -237,13 +238,50 @@ comp PartyApp(configuredApi string) {
         }
     }
 
-    async func refresh() {
+    async func showLobby(next RoomSnapshot) {
+        if !phone.glass || next.phase != 'lobby' {
+            apply(next)
+            return
+        }
+        const done Promise<void> = new Promise(resolve => {
+            let shown = false
+            let timeout = 0
+            func reveal() {
+                if shown {
+                    return
+                }
+                shown = true
+                clearTimeout(timeout)
+                apply(next)
+                resolve()
+            }
+            const sweeping = sweepPage({
+                at: { x: window.innerWidth / 2, y: window.innerHeight },
+                from: 'bottom',
+                colors: SWEEP_COLORS,
+                change: reveal
+            })
+            if sweeping && !shown {
+                timeout = window.setTimeout(reveal, 2400)
+            } else {
+                reveal()
+            }
+        })
+        await done
+    }
+
+    async func refresh(joining bool = false) {
         if polling || !session.connected() {
             return
         }
         polling = true
         try {
-            apply(await session.fetchState())
+            const next = await session.fetchState()
+            if joining {
+                await showLobby(next)
+            } else {
+                apply(next)
+            }
         } catch failure {
             const text = failure instanceof Error ? failure.message : 'Связь прервалась. Переподключаемся…'
             message(text, 4000)
@@ -397,24 +435,11 @@ comp PartyApp(configuredApi string) {
         render(true)
     }
 
-    func testVibration() {
-        const accepted = buzz()
-        const result = navigator.vibrate == null ? 'В этом браузере веб-вибрация недоступна.'
-        : accepted ? 'Запрошен импульс на полсекунды.' : 'Браузер отклонил запрос на вибрацию.'
-        const hint = accepted && navigator.userAgent.includes('Android')
-        ? ' Если импульса нет, проверьте интенсивность отклика на касание и режим энергосбережения.'
-        : ''
-        message(result + hint, 8000)
-    }
-
     const hostActions HostActions = {
         create: form => run(() => createRoom(form)),
         advance: grades => run(() => advance(grades)),
         skipGame: roundId => run(() => send({ action: 'skip-game', roundId })),
-        setFact: (name, fact) => run(async() => {
-            await send({ action: 'set-fact', name, fact })
-            message(fact == '' ? 'Факт удалён.' : 'Факт сохранён.', 3000)
-        }),
+        assignFact: (name, fact, playerId) => run(() => send({ action: 'assign-fact', name, fact, playerId })),
         addTeam:() => run(() => send({ action: 'add-team' })),
         assignTeam:(playerId, team) => run(() => send({ action: 'team', playerId, team })),
         setCaptain: playerId => run(() => send({ action: 'captain', playerId })),
@@ -435,8 +460,10 @@ comp PartyApp(configuredApi string) {
     const playerActions PlayerActions = {
         join: name => run(async() => {
                 await session.join(name)
-                await refresh()
+                await refresh(true)
             }, 'join'),
+        joinTeam: team => run(() => send({ action: 'join-team', team }), 'join-team'),
+        createTeam: name => run(() => send({ action: 'create-team', name }), 'create-team'),
         renameTeam: team => run(async() => {
                 await send({ action: 'team-name', team, name: phone.teamName })
                 message('Название команды сохранено.', 3500, true)
@@ -452,8 +479,7 @@ comp PartyApp(configuredApi string) {
                 if frame != null {
                     await send({ action: 'answer', roundId: frame.roundId, title: phone.song, artist: phone.artist })
                 }
-            }, 'music'),
-        testVibration
+            }, 'music')
     }
 
     func openFullscreen() {

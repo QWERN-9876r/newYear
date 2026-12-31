@@ -128,7 +128,7 @@ test('the host prepares facts before guests join and keeps their text private', 
   const setFact = (name: string, fact: string, token = host.token, status = 200) =>
     request(`${base}/action`, 'POST', token, { action: 'set-fact', name, fact }, status);
   const prepared = await setFact(' Вера ', 'Сделала торт');
-  expect(prepared.familyFacts).toEqual([{ name: 'Вера', fact: 'Сделала торт' }]);
+  expect(prepared.familyFacts).toEqual([{ name: 'Вера', fact: 'Сделала торт', playerId: '' }]);
   expect(prepared.factCount).toBe(0);
   const guest = await request(`${base}/join`, 'POST', '', { name: 'вера', invite: lobby.connect.invite }, 201);
   expect((await get(host.token)).factCount).toBe(1);
@@ -139,9 +139,23 @@ test('the host prepares facts before guests join and keeps their text private', 
     await setFact('Вера', 'Другой факт', token, 400);
   }
   await request(`${base}/action`, 'POST', guest.token, { action: 'fact', fact: 'Другой факт' }, 400);
-  expect((await setFact('ВЕРА', 'Испекла пирог')).familyFacts).toEqual([{ name: 'вера', fact: 'Испекла пирог' }]);
+  const playerId = (await get(guest.token)).own.id;
+  expect((await setFact('ВЕРА', 'Испекла пирог')).familyFacts).toEqual([{ name: 'вера', fact: 'Испекла пирог', playerId }]);
   expect((await setFact('Вера', '')).factCount).toBe(0);
   expect((await get(host.token)).familyFacts).toEqual([]);
+  const assign = (name: string, id: string, status = 200, token = host.token) =>
+    request(`${base}/action`, 'POST', token, { action: 'assign-fact', name, fact: 'Испекла пирог', playerId: id }, status);
+  await assign('Мама', playerId, 400, guest.token);
+  await assign('Мама', 'missing', 400);
+  expect((await assign('Мама', playerId)).familyFacts).toEqual([{ name: 'Мама', fact: 'Испекла пирог', playerId }]);
+  await assign('Другой гость', playerId, 400);
+  const second = await request(`${base}/join`, 'POST', '', { name: 'Оля', invite: lobby.connect.invite }, 201);
+  const secondId = (await get(second.token)).own.id;
+  const moved = await assign('Мама', secondId);
+  expect(moved.factCount).toBe(1);
+  expect(moved.familyFacts).toEqual([{ name: 'Мама', fact: 'Испекла пирог', playerId: secondId }]);
+  expect(moved.players.find((member: { id: string }) => member.id === playerId).ready).toBe(false);
+  expect((await assign('Мама', '')).factCount).toBe(0);
 });
 
 test('only the host can skip to game results, preserving earned points', async () => {
@@ -232,6 +246,36 @@ test('only the lobby host can manage test players within the room limit', async 
   expect(started.phase).toBe('ready');
   await act(host.token, add, 400);
   await act(host.token, { ...remove, playerId: full.players[1].id }, 400);
+});
+
+test('players can join and create teams only in the lobby', async () => {
+  const host = await request('/rooms', 'POST', '', {}, 201);
+  const base = `/rooms/${host.room}`;
+  const lobby = await request(`${base}/state`, 'GET', host.token);
+  const join = (name: string) => request(`${base}/join`, 'POST', '', { name, invite: lobby.connect.invite }, 201);
+  const first = await join('Ира');
+  const second = await join('Миша');
+  const third = await join('Оля');
+  const act = (token: string, data: object, status = 200) => request(`${base}/action`, 'POST', token, data, status);
+  const create = { action: 'create-team', name: '  Салют  ' };
+  await act(first.token, { ...create, name: 'снежки' }, 400);
+  await act(first.token, { ...create, name: ' ' }, 400);
+  await act(first.token, { action: 'join-team', team: -1 }, 400);
+  await act(first.token, { action: 'join-team', team: 0.5 }, 400);
+  const created = await act(first.token, create);
+  expect(created.teamNames).toEqual(['Мандарины', 'Снежки', 'Салют']);
+  expect(created.own.team).toBe(2);
+  expect(created.captains[2]).toBe(created.own.id);
+  expect(created.captains[0]).toBe(created.players.find((player: { name: string }) => player.name === 'Оля').id);
+  const joined = await act(second.token, { action: 'join-team', team: 2 });
+  expect(joined.own.team).toBe(2);
+  expect(joined.captains[2]).toBe(created.own.id);
+  expect(joined.captains[1]).toBe('');
+  await act(third.token, create, 400);
+  for (const name of ['Ира', 'Оля']) await act(host.token, { action: 'set-fact', name, fact: name });
+  await act(host.token, { action: 'advance', phase: 'lobby', roundId: 0 });
+  await act(first.token, { action: 'join-team', team: 0 }, 400);
+  await act(first.token, { ...create, name: 'Ёлки' }, 400);
 });
 
 test('a third team can be named by its captain, score and break a tie for first', async () => {

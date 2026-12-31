@@ -411,6 +411,10 @@ comp PartyApp(configuredApi string) {
         create: form => run(() => createRoom(form)),
         advance: grades => run(() => advance(grades)),
         skipGame: roundId => run(() => send({ action: 'skip-game', roundId })),
+        setFact: (name, fact) => run(async() => {
+            await send({ action: 'set-fact', name, fact })
+            message(fact == '' ? 'Факт удалён.' : 'Факт сохранён.', 3000)
+        }),
         addTeam:() => run(() => send({ action: 'add-team' })),
         assignTeam:(playerId, team) => run(() => send({ action: 'team', playerId, team })),
         setCaptain: playerId => run(() => send({ action: 'captain', playerId })),
@@ -433,7 +437,6 @@ comp PartyApp(configuredApi string) {
                 await session.join(name)
                 await refresh()
             }, 'join'),
-        saveFact:() => run(() => send({ action: 'fact', fact: phone.fact }), 'fact'),
         renameTeam: team => run(async() => {
                 await send({ action: 'team-name', team, name: phone.teamName })
                 message('Название команды сохранено.', 3500, true)

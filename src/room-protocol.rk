@@ -34,10 +34,14 @@ export interface RoomMember {
     test bool
 }
 
+export interface FamilyFact {
+    name string
+    fact string
+}
+
 export interface PlayerIdentity {
     id string
     team number
-    fact string
 }
 
 export interface Vote {
@@ -111,6 +115,7 @@ export interface RoomFrame<Identity> {
     canTiebreak bool
     players RoomMember[]
     factCount number
+    familyFacts ?FamilyFact[]
     prompt string
     options string[]
     media string
@@ -145,7 +150,8 @@ export type RoomCommand {
     action 'skip-game'
     roundId number
 } | {
-    action 'fact'
+    action 'set-fact'
+    name string
     fact string
 } | {
     action 'team-name'

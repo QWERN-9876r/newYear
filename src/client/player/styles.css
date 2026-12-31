@@ -193,15 +193,6 @@ html[data-role="player"] {
   color: var(--player-accent); font-size: .875rem; font-weight: 720; text-align: left;
 }
 .player-text-action:disabled { color: var(--player-muted); }
-.player-hints { color: var(--player-muted); font-size: .875rem; }
-.player-hints .lg-accordion-item, .player-hints > details {
-  color: inherit; background: var(--glass-fill); box-shadow: var(--glass-edge);
-  border: 0; border-radius: 16px; backdrop-filter: none;
-}
-.player-hints .lg-accordion-item[data-glass-ready] { color: #fff6dd; }
-.player-hints summary { min-height: 44px; padding: 12px 14px; cursor: pointer; }
-.player-hints > details ul { padding-bottom: 14px; margin-inline: 14px; }
-.player-hints ul { margin-block: 0; padding-left: 1.2rem; }
 .player-confirmation {
   display: grid; place-items: center; width: 48px; height: 48px; border-radius: 13px;
   color: var(--player-accent); background: var(--player-surface); font-size: 1.5rem; font-weight: 760;

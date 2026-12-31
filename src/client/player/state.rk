@@ -7,7 +7,7 @@ func frameKey(frame ?PlayerFrame) string {
         return ''
     }
     const lobby = frame.phase == 'lobby'
-    ? [frame.players.length, frame.own.fact, frame.own.team, frame.teamNames[frame.own.team], frame.captains[frame.own.team]]
+    ? [frame.players.length, frame.own.team, frame.teamNames[frame.own.team], frame.captains[frame.own.team]]
     : []
     return JSON.stringify([frame.own.id, frame.roundId, frame.phase, frame.eligible, frame.ownAnswer != null, lobby])
 }
@@ -21,7 +21,6 @@ export store PlayerUi() {
     public state glass = !matchMedia('(prefers-reduced-motion: reduce)').matches
     public state choice = ''
     public state pending = ''
-    public state fact = ''
     public state teamName = ''
     public state song = ''
     public state artist = ''
@@ -38,9 +37,6 @@ export store PlayerUi() {
             choice = ''
             song = ''
             artist = ''
-        }
-        if next?.own.fact != previous?.own.fact || next?.own.id != previous?.own.id {
-            fact = next?.own.fact ?? ''
         }
         const team = next?.own.team ?? -1
         const previousTeam = previous?.own.team ?? -1
@@ -69,9 +65,6 @@ export store PlayerUi() {
     }
     public func setPending(action string) {
         pending = action
-    }
-    public func editFact(value string) {
-        fact = value
     }
     public func editTeam(value string) {
         teamName = value

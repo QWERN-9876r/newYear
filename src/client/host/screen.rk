@@ -3,6 +3,9 @@ import {
 } from '../../room-protocol.rk'
 import { DesktopRoom, PARTY_NAME, RoomQr, RoundClock } from '../views.rk'
 import { FinalScores, GameScores } from '../results.rk'
+import { GlassLayer } from 'liquid-glass-rook/index.rk'
+import { monitorGlass } from '../monitor-glass.js'
+import './styles.css'
 
 export interface TeamGrade {
     team number
@@ -14,6 +17,7 @@ export interface HostActions {
     create func(HTMLFormElement)
     advance func(TeamGrade[])
     skipGame func(number)
+    setFact func(string, string)
     addTeam func()
     assignTeam func(string, number)
     setCaptain func(string)
@@ -34,7 +38,13 @@ comp ServerField(api string) {
     </label>
 }
 
-comp Welcome(api string, create func(HTMLFormElement)) {
+comp HostGlass(room DesktopRoom, accent bool = false) {
+    return <>{if room.glass {
+        <GlassLayer material={accent ? 'tinted' : 'clear'} tint={0.32} swell={false} pull={false} />
+    }}</>
+}
+
+comp Welcome(room DesktopRoom, api string, create func(HTMLFormElement)) {
     ref form
 
     func submit(event Event) {
@@ -42,14 +52,14 @@ comp Welcome(api string, create func(HTMLFormElement)) {
         create(form)
     }
 
-    return <div class="welcome">
-        <div class="paper-stripe" aria-hidden="true"></div>
+    return <div class="welcome" data-glass-host>
+        <HostGlass room={room} />
         <h1>{PARTY_NAME}</h1>
         <form ref={form} data-form="create" onSubmit={submit}>
             {if api == '' {
                     <ServerField api={api} />
                 }}
-            <button class="primary">Создать комнату</button>
+            <button class="primary" data-glass-host><HostGlass room={room} accent={true} />Создать комнату</button>
             <details>
                 <summary>Настройки подключения</summary>
                 {if api != '' {
@@ -76,7 +86,7 @@ comp HostTools(room DesktopRoom, frame RoomSnapshot, actions HostActions) {
 
 comp PlayerRow(member RoomMember, frame RoomSnapshot, actions HostActions) {
     derived captain = frame.captains[member.team] == member.id
-    derived fact = member.ready ? 'факт есть' : member.test ? 'без факта' : 'ждём факт'
+    derived fact = member.ready ? 'факт есть' : 'без факта'
 
     func changeTeam(event Event) {
         actions.assignTeam(member.id, Number((event.currentTarget as HTMLSelectElement).value))
@@ -102,18 +112,69 @@ comp PlayerRow(member RoomMember, frame RoomSnapshot, actions HostActions) {
     </li>
 }
 
+comp FamilyFacts(room DesktopRoom, frame RoomSnapshot, actions HostActions) {
+    state name = ''
+    state fact = ''
+    ref editor
+
+    func edit(author, text string) {
+        name = author
+        fact = text
+        editor?.focus()
+    }
+
+    func save(event Event) {
+        event.preventDefault()
+        actions.setFact(name, fact)
+    }
+
+    return <section class="panel family-facts" data-glass-host>
+        <HostGlass room={room} />
+        <h2>Семейные факты</h2>
+        <p>Укажите имя, под которым игрок войдёт в комнату. Для начала игры нужны два игрока с фактами.</p>
+        <form onSubmit={save}>
+            <label>Имя игрока
+                <input list="fact-authors" maxlength={32} required bind:value={name} />
+            </label>
+            <datalist id="fact-authors">
+                {for member in frame.players with key member.id {
+                    <option value={member.name}></option>
+                }}
+            </datalist>
+            <label>Факт
+                <textarea ref={editor} maxlength={240} required bind:value={fact}></textarea>
+            </label>
+            <button class="primary" disabled={name.trim() == '' || fact.trim() == ''}>Сохранить факт</button>
+        </form>
+        <ul class="fact-list">
+            {for entry in frame.familyFacts ?? [] with key entry.name {
+                <li>
+                    <strong>{entry.name}</strong>
+                    <p>{entry.fact}</p>
+                    <div class="controls">
+                        <button type="button" class="secondary" onClick={edit(entry.name, entry.fact)}>Изменить</button>
+                        <button type="button" class="secondary" onClick={actions.setFact(entry.name, '')}>Удалить</button>
+                    </div>
+                </li>
+            }}
+        </ul>
+    </section>
+}
+
 comp HostLobby(room DesktopRoom, frame RoomSnapshot, actions HostActions) {
     return <div class="lobby-grid">
-        <section class="panel join-panel">
+        <section class="panel join-panel" data-glass-host>
+            <HostGlass room={room} />
             <h2>Вход в комнату</h2>
             <RoomQr link={room.joinLink} description="QR для игроков" />
             <button type="button" class="secondary" onClick={actions.copyInvite}>
                 Скопировать приглашение
             </button>
         </section>
-        <section class="panel">
+        <section class="panel" data-glass-host>
+            <HostGlass room={room} />
             <h2>{frame.players.length} из {ROOM_LIMIT} игроков</h2>
-            <p>Семейных фактов: {frame.factCount}</p>
+            <p>Фактов от подключившихся игроков: {frame.factCount}</p>
             <div class="controls team-controls">
                 <div class="team-score" aria-label="Игроков в командах">
                     {for team, name in frame.teamNames with key team {
@@ -140,11 +201,15 @@ comp HostLobby(room DesktopRoom, frame RoomSnapshot, actions HostActions) {
                     Настроить треки и фото
                 </button>
                 <button type="button" class="primary" disabled={frame.factCount < 2}
-                    onClick={actions.advance([])}>
+                    onClick={actions.advance([])} data-glass-host>
+                    {if frame.factCount >= 2 {
+                        <HostGlass room={room} accent={true} />
+                    }}
                     Начать угадайку
                 </button>
             </div>
         </section>
+        <FamilyFacts room={room} frame={frame} actions={actions} />
     </div>
 }
 
@@ -218,7 +283,8 @@ comp HostRound(room DesktopRoom, frame RoomSnapshot, actions HostActions) {
         actions.advance(grades)
     }
 
-    return <section class="panel" ref={panel}>
+    return <section class="panel" ref={panel} data-glass-host>
+        <HostGlass room={room} />
         <header class="control-row">
             <div>
                 <h2>{GAME_NAMES[frame.game]}</h2>
@@ -247,7 +313,11 @@ comp HostRound(room DesktopRoom, frame RoomSnapshot, actions HostActions) {
                     <button type="button" class="secondary" onClick={actions.tiebreak}>Тай-брейк</button>
                 }}
             <button type="button" class="primary" disabled={room.locked || frame.phase == 'listening'}
-                onClick={advance}>{advanceLabel(frame)}</button>
+                onClick={advance} data-glass-host>
+                {if !room.locked && frame.phase != 'listening' {
+                    <HostGlass room={room} accent={true} />
+                }}
+                {advanceLabel(frame)}</button>
         </div>
     </section>
 }
@@ -271,11 +341,20 @@ comp HostRoom(room DesktopRoom, frame RoomSnapshot, actions HostActions) {
 }
 
 export comp HostScreen(room DesktopRoom, api string, actions HostActions) {
-    return <>
+    ref screen
+    mount {
+        const stop = room.glass ? monitorGlass(screen, () => {
+            room.disableGlass()
+        }) : null
+        defer {
+            stop?.()
+        }
+    }
+    return <div class="host-screen" ref={screen}>
         {if room.frame != null {
                 <HostRoom room={room} frame={room.frame as RoomSnapshot} actions={actions} />
             } else {
-                <Welcome api={api} create={actions.create} />
+                <Welcome room={room} api={api} create={actions.create} />
             }}
-    </>
+    </div>
 }

@@ -1,7 +1,7 @@
 import { randomBytes, randomInt } from 'node:crypto'
 import { LISTENING_MS, answeringMs } from '../round-timing.rk'
 import {
-    GAME_NAMES, ROOM_LIMIT, MAX_TRACKS, MAX_PHOTOS, GameTransition, Mark, PhotoStory, PublicReveal,
+    GAME_NAMES, ROOM_LIMIT, MAX_TRACKS, MAX_PHOTOS, FamilyFact, GameTransition, Mark, PhotoStory, PublicReveal,
     Reveal, RoomPhase, RoomRole, RoomSnapshot, RoundPoints, Track, Vote
 } from '../room-protocol.rk'
 
@@ -42,6 +42,7 @@ export type Room {
     transition ?GameTransition
     players Player[]
     facts string[]
+    familyFacts FamilyFact[]
     tracks Track[]
     photos PhotoStory[]
     teamNames string[]
@@ -85,7 +86,7 @@ export func createRoom() Room {
     return {
         id: randomBytes(4).toString('hex'), hostToken: secret(), screenToken: secret(), invite: secret(),
         version: 1, updated: Date.now(), phase: 'lobby', game: -1, round: 0, roundId: 0, deadline: 0,
-        transition: null, players:[], facts:[], tracks: DEMO_TRACKS.map(track =>({ ...track })), photos:[{ ...DEMO_PHOTO }],
+        transition: null, players:[], facts:[], familyFacts:[], tracks: DEMO_TRACKS.map(track =>({ ...track })), photos:[{ ...DEMO_PHOTO }],
         teamNames:[...DEFAULT_TEAM_NAMES], captains:['', ''], teams:[0, 0], answers: {}, marks: {}, reveal: null,
         tiebreak: false, tiebreakTeams:[]
     }
@@ -169,7 +170,8 @@ export func join(room Room, name unknown) Player {
         sizes[member.team]++
     }
     const team = sizes.indexOf(Math.min(...sizes))
-    const player Player = { id: secret(), token: secret(), name: nickname, fact: '', team, facts: 0, photos: 0, test: false }
+    const prepared = room.familyFacts?.find(entry => entry.name.toLowerCase() == nickname.toLowerCase())
+    const player Player = { id: secret(), token: secret(), name: nickname, fact: prepared?.fact ?? '', team, facts: 0, photos: 0, test: false }
     room.players.push(player)
     assignCaptains(room)
     return player
@@ -388,10 +390,6 @@ export func action(room Room, actor Actor, value ?JsonObject, now number, hasMed
 
 func answerAsPlayer(room Room, player Player, value JsonObject, now number) {
     const name = value.action
-    if name == 'fact' && room.phase == 'lobby' {
-        player.fact = clean(value.fact, 240, 'Семейный факт')
-        return
-    }
     if name == 'team-name' {
         if room.phase != 'lobby' || room.captains[player.team] != player.id {
             fail('Название меняет капитан команды до начала игры.')
@@ -448,10 +446,33 @@ func answerAsPlayer(room Room, player Player, value JsonObject, now number) {
 func actAsHost(room Room, value JsonObject, now number, hasMedia func(string) bool) {
     const name = value.action
     switch name {
+    case 'set-fact':
+        if room.phase != 'lobby' {
+            fail('Факты можно менять только до начала игры.')
+        }
+        const author = clean(value.name, 32, 'Имя')
+        const text = clean(value.fact, 240, 'Семейный факт')
+        if author == '' {
+            fail('Введите имя.')
+        }
+        const key = author.toLowerCase()
+        const player = room.players.find(member => member.name.toLowerCase() == key)
+        room.familyFacts = (room.familyFacts ?? []).filter(entry => entry.name.toLowerCase() != key)
+        if player != null {
+            player.fact = text
+        }
+        if text != '' {
+            if room.familyFacts.length >= ROOM_LIMIT {
+                fail('Можно подготовить до десяти фактов.')
+            }
+            room.familyFacts.push({ name: player?.name ?? author, fact: text })
+        }
     case 'add-test-player':
         const fact = clean(value.fact ?? '', 240, 'Семейный факт')
         const member = join(room, value.name)
-        member.fact = fact
+        if fact != '' {
+            member.fact = fact
+        }
         member.test = true
     case 'remove-test-player':
         const member = findPlayer(room, value.playerId)
@@ -526,6 +547,17 @@ func actAsHost(room Room, value JsonObject, now number, hasMedia func(string) bo
     }
 }
 
+func lobbyFacts(room Room) FamilyFact[] {
+    const entries = (room.familyFacts ?? []).filter(entry =>
+        !room.players.some(member => member.name.toLowerCase() == entry.name.toLowerCase()))
+    for member in room.players {
+        if member.fact != '' {
+            entries.push({ name: member.name, fact: member.fact })
+        }
+    }
+    return entries
+}
+
 export func snapshot(room Room, actor Actor, now number, lan string = '') RoomSnapshot {
     const player = findPlayer(room, actor.playerId)
     const key = room.game == 1 && player != null ? String(player.team) : actor.playerId
@@ -551,11 +583,12 @@ export func snapshot(room Room, actor Actor, now number, lan string = '') RoomSn
         teamNames: teamNames(room), teams: room.teams, captains: room.captains, activeTeams: activeTeams(room), roundTeams: playingTeams,
         canTiebreak: room.game == 1 && room.phase == 'gameOver' && tiedLeaders(room).length > 1,
         players: room.players.map(member =>({ id: member.id, name: member.name, team: member.team, facts: member.facts, photos: member.photos, ready: lobby && Boolean(member.fact), test: host && member.test == true })),
+        familyFacts: host && lobby ? lobbyFacts(room) : null,
         factCount: room.players.filter(member => Boolean(member.fact)).length,
         prompt: room.game == 0 ? fact?.fact ?? '' : photo?.question ?? '',
         options: photo?.options ?? [], media: photo?.media ?? '',
         eligible, submitted, ownAnswer: eligible ? room.answers[key] ?? null : null, reveal: publicReveal,
-        own: player == null ? null : { id: player.id, fact: lobby ? player.fact : '', team: player.team },
+        own: player == null ? null : { id: player.id, team: player.team },
         connect: host ? { invite: room.invite, screenToken: room.screenToken }
         : actor.role == 'tv' && lobby ? { invite: room.invite, screenToken: '' } : null,
         settings: host && lobby ? { tracks: room.tracks, photos: room.photos } : null,

@@ -1,0 +1,94 @@
+html[data-role="host"] {
+  color-scheme: dark;
+  --ink: #fff6dd;
+  --muted: #bfd1c5;
+  --line: #ffffff25;
+  --host-glass: linear-gradient(135deg, #ffffff18, #ffffff06 62%, #ffffff0d);
+  --host-edge: inset 0 1px 0 #ffffff38, inset 0 0 0 1px #ffffff19;
+  --host-accent: #ffce80;
+  background: #0a241e;
+}
+
+.host-screen {
+  overflow: clip;
+  min-height: 100svh;
+  background: radial-gradient(ellipse at 15% 20%, #215844, transparent 65%);
+}
+.host-screen .lobby-grid { align-items: start; }
+.host-screen :is(.panel, .welcome, .secondary, input, select, textarea, fieldset, .team-score span),
+html[data-role="host"] dialog :is(.secondary, input, select, textarea, fieldset) {
+  color: inherit;
+  border: 0;
+  border-radius: 15px;
+  background: var(--host-glass);
+  box-shadow: var(--host-edge);
+}
+.host-screen :is(.panel, .welcome) {
+  border-radius: 24px;
+  box-shadow: var(--host-edge), 0 10px 32px #0002;
+}
+.host-screen .welcome { margin-bottom: 2rem; }
+.host-screen .primary, html[data-role="host"] dialog .primary {
+  --glass-tint: var(--host-accent);
+  color: #302110;
+  background: var(--host-accent);
+  border-radius: 999px;
+  box-shadow: inset 0 1px 0 #fff9, inset 0 -2px 4px #0002;
+}
+.host-screen .secondary[aria-pressed="true"] { color: var(--host-accent); }
+.host-screen :is(.primary, .secondary):disabled, html[data-role="host"] dialog button:disabled {
+  color: var(--muted);
+  background: #ffffff0a;
+  box-shadow: var(--host-edge);
+}
+.host-screen :is(button, a):enabled:hover, html[data-role="host"] dialog button:enabled:hover {
+  outline: 1px solid #ffce8099;
+}
+.host-screen :is(input, select, textarea), html[data-role="host"] dialog :is(input, select, textarea) {
+  background: #001d1680;
+  min-width: 0;
+}
+.host-screen select option, html[data-role="host"] dialog select option { background: #15382d; }
+.host-screen input[type="checkbox"] { accent-color: var(--host-accent); width: 1.25rem; height: 1.25rem; }
+.host-screen .roster select { max-width: 100%; }
+.host-screen .team-score strong, .host-screen legend { color: var(--host-accent); }
+.host-screen .qr { padding: 8px; border-radius: 16px; }
+.host-screen .family-facts { grid-column: 1 / -1; }
+.family-facts > p { color: var(--muted); margin-bottom: 1rem; }
+.family-facts form { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto; align-items: start; }
+.family-facts form button { margin-top: 2.05rem; }
+.fact-list { display: grid; gap: .75rem; margin: 1rem 0 0; padding: 0; list-style: none; }
+.fact-list:empty { display: none; }
+.fact-list li {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto;
+  gap: .75rem; align-items: center; overflow-wrap: anywhere;
+  padding-top: .75rem; border-top: 1px solid var(--line);
+}
+.fact-list strong { color: var(--host-accent); }
+html[data-role="host"] dialog, html[data-role="host"] #status {
+  background: #123b31f5;
+  color: var(--ink);
+  border: 0;
+  border-radius: 22px;
+  box-shadow: var(--host-edge), 0 16px 60px #0005;
+}
+html[data-role="host"] dialog::backdrop { background: #001a1670; backdrop-filter: blur(8px); }
+.host-screen .game-scores {
+  --score-ink: var(--ink);
+  --score-soft: var(--muted);
+  --score-surface: var(--host-glass);
+  --score-accent: var(--host-accent);
+  --score-rule: var(--line);
+  --score-lead: #ffce801f;
+}
+.host-screen .score-winner {
+  color: var(--ink);
+  background: var(--host-glass);
+  box-shadow: var(--host-edge);
+}
+.host-screen .score-winner::before { display: none; }
+.host-screen .score-winner :is(.score-kicker, .score-winner-total, .score-winner-note) { color: var(--host-accent); }
+@media (max-width: 680px) {
+  .family-facts form, .fact-list li { grid-template-columns: minmax(0, 1fr); }
+  .family-facts form button { margin-top: 0; }
+}

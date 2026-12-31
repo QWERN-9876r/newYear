@@ -3,7 +3,7 @@ import { PARTY_NAME } from '../views.rk'
 import { GAME_NAMES, ROOM_LIMIT, roundLabel, PlayerFrame } from '../../room-protocol.rk'
 import { LISTENING_MS, answeringMs } from '../../round-timing.rk'
 import { PlayerUi } from './state.rk'
-import { GlassAccordion, GlassAccordionItem, GlassLayer } from 'liquid-glass-rook/index.rk'
+import { GlassLayer } from 'liquid-glass-rook/index.rk'
 import 'liquid-glass-rook/styles.css'
 import { monitorGlass } from '../monitor-glass.js'
 
@@ -11,7 +11,6 @@ const OPTION_LETTERS = ['А', 'Б', 'В']
 
 export interface PlayerActions {
     join func(string)
-    saveFact func()
     renameTeam func(number)
     answer func()
     submitSong func()
@@ -53,35 +52,7 @@ comp Join(phone PlayerUi, join func(string)) {
     </>
 }
 
-comp StoryHints(glass bool) {
-    state expanded = false
-    ref hints
-    const title = 'Подсказки для истории'
-    const examples = <ul>
-        <li>Однажды на Новый год я…</li>
-        <li>В этом году я впервые…</li>
-        <li>В детстве я всерьёз верил, что…</li>
-    </ul>
-    return <div class="player-hints">
-        {if glass {
-            <GlassAccordion>
-                <GlassAccordionItem title={title} bind:open={expanded}>{examples}</GlassAccordionItem>
-            </GlassAccordion>
-        } else {
-            <details ref={hints} open={expanded} onToggle={expanded = hints?.open ?? false}>
-                <summary>{title}</summary>
-                {examples}
-            </details>
-        }}
-    </div>
-}
-
 comp Lobby(frame PlayerFrame, phone PlayerUi, actions PlayerActions) {
-    func submitFact(event Event) {
-        event.preventDefault()
-        actions.saveFact()
-    }
-
     func submitTeam(event Event) {
         event.preventDefault()
         actions.renameTeam(frame.own.team)
@@ -91,13 +62,6 @@ comp Lobby(frame PlayerFrame, phone PlayerUi, actions PlayerActions) {
         <div class="player-content player-enter">
             <Intro title="Ты в игре!" description="Ждём, когда ведущий начнёт первую игру." />
             <p class="player-note">Ваша команда <strong>{frame.teamNames[frame.own.team]}</strong>{frame.captains[frame.own.team] == frame.own.id ? ' · Капитан' : ''}</p>
-            <form class="player-form" id="player-fact" data-form="fact" onSubmit={submitFact}>
-                <label>Напишите один факт о себе<textarea name="fact" maxlength={240} placeholder="Однажды на Новый год я…" required value={phone.fact} onInput={phone.editFact((event.currentTarget as HTMLTextAreaElement).value)} /></label>
-                {if frame.own.fact != '' {
-                        <p class="player-feedback" role="status">Факт сохранён. Его автор раскроется во время игры.</p>
-                    }}
-                <StoryHints glass={phone.glass} />
-            </form>
             {if frame.captains[frame.own.team] == frame.own.id {
                     <form class="player-form" data-form="team-name" data-team={String(frame.own.team)} onSubmit={submitTeam}>
                         <label>Название команды<input name="name" maxlength={32} required value={phone.teamName} onInput={phone.editTeam((event.currentTarget as HTMLInputElement).value)} /></label>
@@ -108,11 +72,6 @@ comp Lobby(frame PlayerFrame, phone PlayerUi, actions PlayerActions) {
         </div>
         <footer class="player-action">
             <p class="player-activity">{frame.players.length} из {ROOM_LIMIT} в комнате</p>
-            <button type="submit" class="player-primary" data-glass-host form="player-fact" disabled={phone.pending != ''}>
-                {if phone.glass {
-                    <GlassLayer material="tinted" pull={false} />
-                }}
-                {phone.pending == 'fact' ? 'Сохраняем…' : 'Сохранить факт'}</button>
         </footer>
     </>
 }

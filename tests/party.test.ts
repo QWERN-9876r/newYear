@@ -41,8 +41,8 @@ test('one room plays all three games, including a music tiebreak', async () => {
       request(`${base}/join`, 'POST', '', { name, invite: lobby.connect.invite }, 201),
     ));
     expect((await get(host.token)).players).toHaveLength(3);
-    await act(oleg.token, { action: 'fact', fact: 'Олег испёк торт' });
-    await act(vera.token, { action: 'fact', fact: 'Вера украсила ёлку' });
+    await act(host.token, { action: 'set-fact', name: 'Олег', fact: 'Олег испёк торт' });
+    await act(host.token, { action: 'set-fact', name: 'Вера', fact: 'Вера украсила ёлку' });
 
     const uploaded = await handle(new Request(`http://localhost:8080/api${base}/media`, {
       method: 'POST', headers: { authorization: `Bearer ${host.token}`, 'content-type': 'image/jpeg' },
@@ -120,6 +120,30 @@ test('one room plays all three games, including a music tiebreak', async () => {
   }
 });
 
+test('the host prepares facts before guests join and keeps their text private', async () => {
+  const host = await request('/rooms', 'POST', '', {}, 201);
+  const base = `/rooms/${host.room}`;
+  const get = (token: string) => request(`${base}/state`, 'GET', token);
+  const lobby = await get(host.token);
+  const setFact = (name: string, fact: string, token = host.token, status = 200) =>
+    request(`${base}/action`, 'POST', token, { action: 'set-fact', name, fact }, status);
+  const prepared = await setFact(' Вера ', 'Сделала торт');
+  expect(prepared.familyFacts).toEqual([{ name: 'Вера', fact: 'Сделала торт' }]);
+  expect(prepared.factCount).toBe(0);
+  const guest = await request(`${base}/join`, 'POST', '', { name: 'вера', invite: lobby.connect.invite }, 201);
+  expect((await get(host.token)).factCount).toBe(1);
+  for (const token of [guest.token, lobby.connect.screenToken]) {
+    const frame = await get(token);
+    expect(frame.familyFacts).toBeNull();
+    expect(JSON.stringify(frame)).not.toContain('Сделала торт');
+    await setFact('Вера', 'Другой факт', token, 400);
+  }
+  await request(`${base}/action`, 'POST', guest.token, { action: 'fact', fact: 'Другой факт' }, 400);
+  expect((await setFact('ВЕРА', 'Испекла пирог')).familyFacts).toEqual([{ name: 'вера', fact: 'Испекла пирог' }]);
+  expect((await setFact('Вера', '')).factCount).toBe(0);
+  expect((await get(host.token)).familyFacts).toEqual([]);
+});
+
 test('only the host can skip to game results, preserving earned points', async () => {
   const originalNow = Date.now;
   let now = originalNow();
@@ -135,9 +159,9 @@ test('only the host can skip to game results, preserving earned points', async (
     const skip = (roundId: number) => ({ action: 'skip-game', roundId });
     await act(skip(0), 400);
     const guest = await request(`${base}/join`, 'POST', '', { name: 'Вера', invite: lobby.connect.invite }, 201);
-    await act({ action: 'fact', fact: 'Вера' }, 200, guest.token);
+    await act({ action: 'set-fact', name: 'Вера', fact: 'Вера' });
     const other = await request(`${base}/join`, 'POST', '', { name: 'Олег', invite: lobby.connect.invite }, 201);
-    await act({ action: 'fact', fact: 'Олег' }, 200, other.token);
+    await act({ action: 'set-fact', name: 'Олег', fact: 'Олег' });
     const first = await advance(lobby);
     await act(skip(first.roundId), 400, lobby.connect.screenToken);
     now = first.transition.end + 1;
@@ -243,8 +267,8 @@ test('a third team can be named by its captain, score and break a tie for first'
     expect((await act(third.token, rename)).teamNames[2]).toBe('Полярники');
     expect((await get(tv)).teamNames[2]).toBe('Полярники');
 
-    await act(first.token, { action: 'fact', fact: 'Собрала пряничный домик' });
-    await act(third.token, { action: 'fact', fact: 'Украшала ёлку в перчатках' });
+    await act(host.token, { action: 'set-fact', name: 'Ира', fact: 'Собрала пряничный домик' });
+    await act(host.token, { action: 'set-fact', name: 'Оля', fact: 'Украшала ёлку в перчатках' });
     await act(host.token, { action: 'settings', tracks: [lobby.settings.tracks[0]], photos: lobby.settings.photos });
     let state = await advance();
     await act(third.token, rename, 400);
